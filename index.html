@@ -1,0 +1,2049 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Should-cost calculator</title>
+<style>
+/* Design tokens. Colors follow the financial-modeling convention:
+   blue = hard-coded input you can change, black = calculated,
+   yellow highlight = an assumption that still needs checking. */
+:root {
+  color-scheme: light;
+  --paper: #F4F6F4;
+  --sheet: #FFFFFF;
+  --ink: #1C232B;
+  --muted: #5B6770;
+  --faint: #8A959C;
+  --rule: #DCE1DD;
+  --rule-strong: #B7C0BA;
+  --input: #1F4FB4;
+  --input-bg: #FFFFFF;
+  --input-line: #AFC0E6;
+  --assume: #FBEDA2;
+  --assume-line: #D9C24E;
+  --red: #B3261E;
+  --green: #2D6A4F;
+  --amber: #8A5A00;
+  --band: #B4C5E2;
+  --band-tol: #EEF2F7;
+  --b-materials: #3E5C8A;
+  --b-labor: #5E8C6A;
+  --b-processing: #7D6BA0;
+  --b-overhead: #A38B5B;
+  --b-waste: #C4A13A;
+  --b-yield: #A94F4F;
+  --b-margin: #8792A0;
+  --radius: 4px;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --paper: #12171C;
+    --sheet: #182027;
+    --ink: #E4E8EC;
+    --muted: #A1ACB4;
+    --faint: #76828B;
+    --rule: #2A333B;
+    --rule-strong: #3E4A54;
+    --input: #93B6FF;
+    --input-bg: #10161B;
+    --input-line: #3A5584;
+    --assume: rgba(251, 222, 98, 0.20);
+    --assume-line: #9C8A2E;
+    --red: #FF8E85;
+    --green: #7FD1A5;
+    --amber: #E8B45A;
+    --band: #34507E;
+    --band-tol: #1F2A38;
+    --b-materials: #6F8FC2;
+    --b-labor: #7FB18C;
+    --b-processing: #A493C8;
+    --b-overhead: #C7AE7C;
+    --b-waste: #D9B850;
+    --b-yield: #D27A7A;
+    --b-margin: #A3AEBB;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 15px;
+  line-height: 1.5;
+}
+a { color: var(--input); }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 2px solid var(--input); outline-offset: 2px; }
+.num, td.n, .tnum { font-variant-numeric: tabular-nums; }
+.wrap { max-width: 1200px; margin: 0 auto; padding: 0 24px; }
+
+/* Header */
+header.top { padding: 36px 0 20px; }
+header.top h1 {
+  font-size: 2.1rem; line-height: 1.15; letter-spacing: -0.015em;
+  font-weight: 700; margin: 0 0 8px;
+}
+.lede { margin: 0 0 10px; max-width: 64ch; color: var(--ink); font-size: 1.02rem; }
+.legend { margin: 0; color: var(--muted); font-size: 0.9rem; max-width: 80ch; }
+.legend .sw-in { color: var(--input); font-weight: 600; }
+.legend mark, mark.assume {
+  background: var(--assume); color: inherit; padding: 0 3px; border-radius: 2px;
+  box-shadow: inset 0 -1px 0 var(--assume-line);
+}
+
+/* Layout */
+main.grid {
+  display: grid; grid-template-columns: minmax(330px, 430px) 1fr; gap: 28px;
+  align-items: start; padding-bottom: 28px;
+}
+.col-left, .col-right { min-width: 0; }
+@media (max-width: 900px) {
+  main.grid { display: flex; flex-direction: column; gap: 0; }
+  .col-left, .col-right { display: contents; }
+  .describe { order: 1; }
+  #empty, #result { order: 2; margin-bottom: 18px; min-width: 0; max-width: 100%; }
+  .block { min-width: 0; max-width: 100%; }
+  #specBlock { order: 3; }
+  #rateBlock { order: 4; }
+}
+@media (max-width: 520px) {
+  .wrap { padding: 0 14px; }
+  .block, section.wide { padding: 14px; }
+  .field { grid-template-columns: 1fr 128px; }
+  .hero .figure { font-size: 2.5rem; }
+  .logctl input[type="text"] { width: 100%; }
+  .torn { grid-template-columns: 1fr; }
+  .buckets { grid-template-columns: 1fr; }
+  .hero .est { flex-wrap: wrap; }
+  .torn .barwrap { margin-bottom: 6px; }
+}
+.block { background: var(--sheet); border: 1px solid var(--rule); border-radius: var(--radius); padding: 18px 18px 20px; margin-bottom: 18px; }
+.block h2, section.wide h2 { font-size: 1.05rem; margin: 0 0 4px; font-weight: 650; letter-spacing: -0.005em; }
+.block .sub, .sub { margin: 0 0 14px; color: var(--muted); font-size: 0.88rem; }
+h3 { font-size: 0.95rem; margin: 18px 0 8px; font-weight: 650; }
+
+/* Describe */
+label.big { display: block; font-weight: 650; font-size: 1.05rem; margin-bottom: 8px; }
+textarea#desc {
+  width: 100%; min-height: 112px; resize: vertical; padding: 10px 12px;
+  font: inherit; color: var(--input); background: var(--input-bg);
+  border: 1px solid var(--input-line); border-radius: var(--radius);
+}
+.examples { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 14px; }
+.examples .lbl { width: 100%; color: var(--muted); font-size: 0.85rem; }
+button { font: inherit; cursor: pointer; }
+.chip {
+  border: 1px solid var(--rule-strong); background: transparent; color: var(--ink);
+  border-radius: 999px; padding: 4px 12px; font-size: 0.88rem;
+}
+.chip:hover { border-color: var(--input); color: var(--input); }
+.chip[aria-pressed="true"] { border-color: var(--input); color: var(--input); background: var(--band-tol); }
+.actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.primary {
+  background: var(--ink); color: var(--sheet); border: 1px solid var(--ink);
+  padding: 8px 16px; border-radius: var(--radius); font-weight: 600;
+}
+.primary:disabled { opacity: 0.55; cursor: progress; }
+.quiet {
+  background: transparent; border: 1px solid var(--rule-strong); color: var(--ink);
+  padding: 6px 12px; border-radius: var(--radius); font-size: 0.88rem;
+}
+.quiet:hover { border-color: var(--ink); }
+.linkish { background: none; border: none; color: var(--input); padding: 0; text-decoration: underline; font-size: 0.88rem; }
+#status { color: var(--muted); font-size: 0.9rem; }
+#status.err { color: var(--red); }
+details.manual { margin-top: 14px; border-top: 1px solid var(--rule); padding-top: 10px; }
+details.manual summary { cursor: pointer; color: var(--muted); font-size: 0.9rem; }
+details.manual .row { display: flex; gap: 8px; margin-top: 10px; }
+select, input[type="number"], input[type="text"] {
+  font: inherit; color: var(--input); background: var(--input-bg);
+  border: 1px solid var(--input-line); border-radius: var(--radius); padding: 5px 8px;
+}
+select { padding-right: 4px; }
+.keyrow { display: grid; grid-template-columns: 70px 1fr; gap: 8px 10px; align-items: center; margin-top: 10px; font-size: 0.88rem; }
+.keyrow input, .keyrow select { width: 100%; }
+.keynote { margin: 10px 0 0; font-size: 0.8rem; }
+#keyStatus { margin: 6px 0 0; font-size: 0.82rem; }
+#keyStatus.ok { color: var(--green); }
+
+/* Specs and rates */
+.field { display: grid; grid-template-columns: 1fr 150px; gap: 4px 12px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--rule); }
+.field:last-child { border-bottom: none; }
+.field label { font-size: 0.9rem; }
+.field .unit { color: var(--muted); font-size: 0.8rem; }
+.field input, .field select { width: 100%; }
+.field.assumed .ctl input, .field.assumed .ctl select { background: var(--assume); border-color: var(--assume-line); }
+.field .why { grid-column: 1 / -1; font-size: 0.8rem; color: var(--muted); }
+.field .why b { font-weight: 600; color: var(--ink); }
+.confirm { margin-top: 12px; padding: 10px 12px; border-left: 3px solid var(--assume-line); background: var(--band-tol); font-size: 0.88rem; }
+.confirm p { margin: 0 0 4px; }
+.confirm p:last-child { margin-bottom: 0; }
+
+.rate { padding: 9px 0; border-bottom: 1px solid var(--rule); }
+.rate:last-of-type { border-bottom: none; }
+.rate .top { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.rate .top label { font-size: 0.9rem; }
+.rate .ctl { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.rate .ctl input { width: 118px; }
+.rate .ctl .unit { color: var(--muted); font-size: 0.8rem; }
+.rate .meta { font-size: 0.78rem; color: var(--muted); margin-top: 3px; }
+.rate .meta a { color: var(--muted); }
+.rate.edited .ctl input { border-color: var(--input); box-shadow: 0 0 0 1px var(--input) inset; }
+.rate.placeholder .ctl input { background: var(--assume); border-color: var(--assume-line); }
+.tag { font-size: 0.72rem; padding: 1px 7px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+.tag.sourced { color: var(--green); }
+.tag.derived { color: var(--input); }
+.tag.estimate { color: var(--amber); }
+.tag.user { color: var(--ink); }
+.tag.ai { color: var(--amber); }
+.tag.web { color: var(--green); }
+.rategroup { font-size: 0.8rem; color: var(--muted); margin: 14px 0 0; padding-top: 6px; }
+.rategroup:first-child { margin-top: 0; }
+
+/* Results */
+.empty { border: 1px dashed var(--rule-strong); border-radius: var(--radius); padding: 28px; color: var(--muted); background: transparent; }
+.empty h2 { color: var(--ink); font-size: 1.1rem; margin: 0 0 6px; }
+.empty p { margin: 0 0 8px; max-width: 60ch; }
+.hero { padding: 4px 0 14px; }
+.hero .item { color: var(--muted); font-size: 0.95rem; margin: 0 0 2px; }
+.hero .est { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.hero .figure { font-size: 3.1rem; font-weight: 720; letter-spacing: -0.025em; line-height: 1.05; }
+.hero .per { color: var(--muted); font-size: 1rem; }
+.hero .range { margin: 6px 0 0; font-size: 0.95rem; }
+.hero .range b { font-weight: 650; }
+.hero .total { margin: 2px 0 0; color: var(--muted); font-size: 0.9rem; }
+
+.stackbar { display: flex; height: 30px; border-radius: 3px; overflow: hidden; margin: 6px 0 10px; background: var(--rule); }
+.stackbar span { display: block; height: 100%; min-width: 2px; }
+.stackbar span + span { box-shadow: -1px 0 0 var(--sheet); }
+.buckets { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px 18px; margin: 0; padding: 0; list-style: none; font-size: 0.86rem; }
+.buckets li { display: flex; align-items: baseline; gap: 6px; }
+.buckets .sq { width: 10px; height: 10px; border-radius: 2px; flex: none; transform: translateY(1px); }
+.buckets .v { margin-left: auto; font-variant-numeric: tabular-nums; }
+.buckets .p { color: var(--muted); width: 3.4em; text-align: right; font-variant-numeric: tabular-nums; }
+
+.quote { margin-top: 6px; }
+.quote .qin { display: flex; gap: 18px; flex-wrap: wrap; align-items: end; margin-bottom: 6px; }
+.quote label { font-size: 0.88rem; display: block; margin-bottom: 4px; }
+.quote input[type="number"] { width: 150px; }
+.quote output { font-variant-numeric: tabular-nums; font-size: 0.88rem; margin-left: 6px; }
+.scale svg { width: 100%; height: auto; display: block; }
+.scale .axis { stroke: var(--rule-strong); }
+.scale .tick { stroke: var(--rule-strong); }
+.scale text { fill: var(--muted); font-family: var(--font); font-size: 11px; font-variant-numeric: tabular-nums; }
+.scale text.k { fill: var(--ink); font-weight: 650; font-size: 12px; }
+.scale .band { fill: var(--band); }
+.scale .tol { fill: none; stroke: var(--ink); stroke-opacity: 0.55; stroke-dasharray: 3 3; }
+.scale .est { stroke: var(--ink); stroke-width: 2; }
+.scale .q-up { fill: var(--red); stroke: var(--red); }
+.scale .q-ok { fill: var(--green); stroke: var(--green); }
+.scale .q-low { fill: var(--amber); stroke: var(--amber); }
+.verdict { margin: 8px 0 0; font-size: 0.98rem; max-width: 70ch; }
+.verdict b.up { color: var(--red); }
+.verdict b.ok { color: var(--green); }
+.verdict b.low { color: var(--amber); }
+.verdict .target { display: block; color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
+
+table.lines, table.log, table.cmp, table.src { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+table.lines th, table.log th, table.cmp th, table.src th { text-align: left; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--rule-strong); padding: 6px 8px 6px 0; }
+table.lines td, table.log td, table.cmp td, table.src td { border-bottom: 1px solid var(--rule); padding: 6px 8px 6px 0; vertical-align: top; }
+table td.n, table th.n { text-align: right; padding-right: 14px; padding-left: 8px; white-space: nowrap; }
+table td.n:last-child, table th.n:last-child { padding-right: 0; }
+table.lines tfoot td { border-bottom: none; font-weight: 650; padding-top: 8px; }
+.bdot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; transform: translateY(-1px); }
+.notes { font-size: 0.82rem; color: var(--muted); margin: 8px 0 0; }
+.notes p { margin: 0 0 4px; }
+.facts { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 0.86rem; margin: 2px 0 12px; color: var(--muted); }
+.facts b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.torn { display: grid; grid-template-columns: minmax(150px, 34%) 1fr; gap: 4px 12px; font-size: 0.85rem; align-items: center; }
+.torn .lab { line-height: 1.25; }
+.torn .lab .tag { margin-left: 4px; }
+.torn .barwrap { position: relative; height: 22px; overflow: hidden; }
+.torn .mid { position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: var(--ink); }
+.torn .lo, .torn .hi { position: absolute; top: 4px; height: 14px; }
+.torn .lo { background: var(--b-labor); right: 50%; }
+.torn .hi { background: var(--b-yield); left: 50%; }
+.torn .vl, .torn .vh { position: absolute; top: 3px; font-size: 0.74rem; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.torn-head { display: flex; justify-content: space-between; font-size: 0.78rem; color: var(--muted); margin: 0 0 4px; }
+
+.explain p { margin: 0 0 10px; max-width: 72ch; }
+.explain .who { font-size: 0.8rem; color: var(--muted); margin-bottom: 8px; }
+.explain .pending { color: var(--muted); }
+details.raw { margin-top: 10px; }
+details.raw summary { cursor: pointer; color: var(--muted); font-size: 0.85rem; }
+details.raw pre { white-space: pre-wrap; word-break: break-word; font-size: 0.78rem; background: var(--paper); border: 1px solid var(--rule); padding: 10px; border-radius: var(--radius); max-height: 320px; overflow: auto; }
+
+table.cmp tr.chosen td { background: var(--band-tol); }
+table.cmp tr.should td { font-weight: 650; }
+.cmpctl { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; margin: 4px 0 10px; font-size: 0.88rem; }
+.cmpctl label { display: flex; gap: 6px; align-items: center; }
+.pos { color: var(--red); }
+.neg { color: var(--green); }
+
+section.wide { background: var(--sheet); border: 1px solid var(--rule); border-radius: var(--radius); padding: 18px; margin: 0 0 18px; }
+.logctl { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin: 10px 0 12px; font-size: 0.88rem; }
+.logctl label { display: block; margin-bottom: 3px; }
+.logctl input[type="number"] { width: 110px; }
+.logctl input[type="text"] { width: 260px; }
+textarea.csv { width: 100%; min-height: 120px; font-size: 0.8rem; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; margin-top: 8px; color: var(--ink); background: var(--paper); border: 1px solid var(--rule); border-radius: var(--radius); padding: 8px; }
+.inband { color: var(--green); }
+.outband { color: var(--red); }
+footer { color: var(--muted); font-size: 0.86rem; padding: 6px 0 40px; }
+footer p { max-width: 82ch; margin: 0 0 8px; }
+.hidden { display: none !important; }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 18px 0 0; border-bottom: 1px solid var(--rule-strong); }
+.tabs button { background: none; border: none; border-bottom: 3px solid transparent; padding: 8px 12px 9px; color: var(--muted); font-weight: 600; font-size: 0.95rem; margin-bottom: -1px; }
+.tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--input); }
+.tabs button:hover { color: var(--ink); }
+.pill { margin-left: auto; font-size: 0.8rem; padding: 3px 10px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+.pill.live { color: var(--green); } .pill.demo { color: var(--amber); }
+#banners { margin-top: 12px; display: grid; gap: 8px; }
+.banner { display: flex; gap: 12px; align-items: flex-start; padding: 10px 14px; border-radius: var(--radius); border: 1px solid var(--rule-strong); background: var(--sheet); font-size: 0.9rem; }
+.banner.warn { border-left: 4px solid var(--amber); }
+.banner.info { border-left: 4px solid var(--input); }
+.banner p { margin: 0; flex: 1; }
+.banner .acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.tabpanel { padding-top: 20px; }
+.about p { max-width: 80ch; margin: 0 0 10px; }
+.evid { margin-top: 14px; font-size: 0.82rem; color: var(--muted); }
+.evid .ebar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; margin: 5px 0 4px; background: var(--rule); }
+.evid .ebar span { display: block; height: 100%; }
+.evid .k { display: inline-flex; align-items: center; gap: 5px; margin-right: 14px; }
+.evid .k i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+.e-sourced { background: var(--green); } .e-derived { background: var(--input); } .e-estimate { background: var(--amber); } .e-user { background: var(--ink); } .e-ai { background: var(--assume-line); }
+table.bench td .linkish { font-size: 0.85rem; }
+table.bench tr.fresh td:first-child { box-shadow: inset 3px 0 0 var(--green); padding-left: 8px; }
+.reportbar { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--rule); }
+.reportbar .notes { margin: 0; }
+.otherline { display: grid; grid-template-columns: 1fr 86px 96px; gap: 6px 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--rule); font-size: 0.88rem; }
+.otherline .lab { grid-column: 1 / -1; display: flex; justify-content: space-between; gap: 8px; }
+.otherline input { width: 100%; }
+.otherline .why { grid-column: 1 / -1; color: var(--muted); font-size: 0.78rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1>Should-cost calculator</h1>
+    <p class="lede">Describe a purchase. Claude identifies the cost drivers and fills in a cost structure, plain code does the arithmetic, and every rate shows where it came from.</p>
+    <p class="legend"><span class="sw-in">Blue</span> values are inputs you can change, everything else is calculated, and <mark>highlighted</mark> values are assumptions Claude made that you should check.</p>
+    <nav class="tabs" role="tablist" aria-label="Sections">
+      <button role="tab" data-tab="estimate" aria-selected="true">Estimate</button>
+      <button role="tab" data-tab="bench" aria-selected="false">Test bench</button>
+      <button role="tab" data-tab="sources" aria-selected="false">Sources</button>
+      <button role="tab" data-tab="about" aria-selected="false">How to run and limits</button>
+      <span class="pill" id="modePill"></span>
+    </nav>
+    <div id="banners"></div>
+  </header>
+  <section class="tabpanel" id="tab-estimate">
+
+  <main class="grid">
+    <div class="col-left">
+      <div class="block describe">
+        <label class="big" for="desc">What are you buying?</label>
+        <textarea id="desc" placeholder="Example: 500 custom aluminum enclosures, CNC machined, anodized, made in Mexico"></textarea>
+        <div class="examples" id="examples">
+          <span class="lbl">Test items (held out, see the Test bench tab)</span>
+        </div>
+        <div class="actions">
+          <button class="primary" id="run">Estimate it</button>
+          <span id="status" aria-live="polite"></span>
+        </div>
+        <details class="manual" id="manual">
+          <summary>Start from a template without Claude</summary>
+          <div class="row">
+            <select id="tplPick" aria-label="Template">
+              <option value="pcb">Bare circuit board</option>
+              <option value="catering">Catered meal</option>
+              <option value="cloud">Cloud GPU contract</option>
+              <option value="wedding">Wedding photographer</option>
+              <option value="saas">SaaS seats</option>
+            </select>
+            <button class="quiet" id="loadTpl">Load template</button>
+          </div>
+        </details>
+        <details class="manual" id="keyBox">
+          <summary>Use your own Anthropic API key (only needed when this file is opened outside Claude)</summary>
+          <div class="keyrow">
+            <label for="apiKey">API key</label>
+            <input type="password" id="apiKey" autocomplete="off" spellcheck="false" placeholder="sk-ant-...">
+            <label for="apiModel">Model</label>
+            <select id="apiModel">
+              <option value="claude-sonnet-5-5" selected>Claude Sonnet 5.5</option>
+              <option value="claude-haiku-5-5">Claude Haiku 5.5, cheaper</option>
+              <option value="claude-opus-5-5">Claude Opus 5.5</option>
+            </select>
+          </div>
+          <p class="sub keynote">The key stays in this page's memory and disappears when you reload or close the tab. It is never saved into the file. Requests go straight from your browser to Anthropic and bill your API account, usually a few cents per estimate. Create a key at console.anthropic.com.</p>
+          <p class="sub" id="keyStatus" aria-live="polite"></p>
+        </details>
+      </div>
+
+      <div class="block hidden" id="specBlock">
+        <h2>Specs</h2>
+        <p class="sub" id="specSub">From your description. Change anything that's wrong.</p>
+        <div id="specs"></div>
+        <div id="confirm"></div>
+      </div>
+
+      <div class="block hidden" id="rateBlock">
+        <h2>Rates</h2>
+        <p class="sub">Each default is the midpoint of its published range, set before any test item was run. Replace a rate with a real quote and the uncertainty band narrows.</p>
+        <div id="rates"></div>
+        <div class="actions" style="margin-top:12px">
+          <button class="quiet" id="resetRates">Reset rates to sourced defaults</button>
+          <button class="quiet hidden" id="findSources">Find public sources for these rates</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-right">
+      <div class="empty" id="empty">
+        <h2>No estimate yet</h2>
+        <p>Type what you're buying, or pick one of the five test items, then choose <b>Estimate it</b>. Claude reads the description and fills in the specs. The math runs in this page, not in the model.</p>
+        <p>The result shows a should-cost, a range, the cost drivers that matter most, and how a supplier's quote compares.</p>
+      </div>
+
+      <div id="result" class="hidden">
+        <div class="block">
+          <div class="hero">
+            <p class="item" id="itemName"></p>
+            <div class="est"><span class="figure num" id="figure"></span><span class="per" id="per"></span></div>
+            <p class="range" id="range"></p>
+            <p class="total" id="total"></p>
+          </div>
+          <div class="stackbar" id="stackbar" role="img" aria-label="Cost by bucket"></div>
+          <ul class="buckets" id="bucketList"></ul>
+          <div class="evid" id="evid"></div>
+          <div class="actions reportbar">
+            <button class="quiet" id="dlReport">Download report</button>
+            <button class="quiet" id="printReport">Print or save as PDF</button>
+            <span class="notes" id="reportStatus"></span>
+          </div>
+        </div>
+
+        <div class="block quote">
+          <h2>Check a supplier quote</h2>
+          <div class="qin">
+            <div>
+              <label for="quote" id="quoteLabel">Quote per unit</label>
+              <input type="number" id="quote" min="0" step="any" placeholder="Enter quote">
+            </div>
+            <div>
+              <label for="tol">Tolerance before pushing back <output id="tolOut" for="tol">±10%</output></label>
+              <input type="range" id="tol" min="0" max="30" step="1" value="10">
+            </div>
+          </div>
+          <div class="scale" id="scale"></div>
+          <p class="verdict" id="verdict"></p>
+        </div>
+
+        <div class="block hidden" id="cmpBlock">
+          <h2>Provider cost plus margin, beside published list rates</h2>
+          <p class="sub">The first row builds the price up from what the hardware, power and space cost the provider. The rows below it are what providers publish. The gap between them is the negotiating room.</p>
+          <div class="cmpctl">
+            <label><input type="checkbox" id="termDisc" checked> Apply the reserved-term discount to on-demand rates</label>
+          </div>
+          <div style="overflow-x:auto"><table class="cmp" id="cmpTable"></table></div>
+          <p class="notes" id="cmpNote"></p>
+        </div>
+
+        <div class="block">
+          <h2>Cost build-up</h2>
+          <div class="facts" id="facts"></div>
+          <div style="overflow-x:auto"><table class="lines" id="lines"></table></div>
+          <div class="notes" id="calcNotes"></div>
+        </div>
+
+        <div class="block">
+          <h2>What moves the estimate most</h2>
+          <p class="sub">Each bar swings one rate across its published range while holding everything else fixed. Get a real number for the top rows first.</p>
+          <div class="torn-head"><span></span><span id="tornHead"></span></div>
+          <div class="torn" id="torn"></div>
+        </div>
+
+        <div class="block explain">
+          <h2>What this means for the negotiation</h2>
+          <div class="who" id="explainWho">Written by Claude from the numbers above, without seeing any known price.</div>
+          <div id="explainBody"><p class="pending">Run an estimate to get an explanation.</p></div>
+          <div class="actions"><button class="quiet" id="refreshExplain">Refresh the explanation</button></div>
+          <details class="raw"><summary>What Claude returned for the specs</summary><pre id="rawOut">Nothing yet.</pre></details>
+        </div>
+      </div>
+    </div>
+  </main>
+  </section>
+
+  <section class="tabpanel hidden" id="tab-bench">
+  <section class="wide">
+    <h2>Held-out test bench</h2>
+    <p class="sub">Every test item, recalculated live from the sourced default rates (your edits on the Estimate tab don't change this table). Known prices were locked before each template was built. The board, lunch and GPU items have been seen since November, so only the wedding and SaaS items are fresh tests.</p>
+    <div style="overflow-x:auto"><table class="log bench" id="benchTable"></table></div>
+    <div class="logctl" style="margin-top:12px">
+      <div><label for="benchNote">What changed since the last logged run</label><input type="text" id="benchNote" placeholder="e.g. added the production-volume tier to the board"></div>
+      <button class="quiet" id="logAll">Log all five to the accuracy log</button>
+    </div>
+    <p class="notes" id="benchNoteOut"></p>
+  </section>
+  <section class="wide" id="logSection">
+    <h2>Accuracy log</h2>
+    <p class="sub">Test items are held out: no default rate was chosen by looking at their known prices. Error is measured against the midpoint of the known range.</p>
+    <div class="logctl">
+      <div><label for="knownLo">Known price, low</label><input type="number" id="knownLo" step="any"></div>
+      <div><label for="knownHi">Known price, high</label><input type="number" id="knownHi" step="any"></div>
+      <div><label for="logNote">What changed since the last run</label><input type="text" id="logNote" placeholder="e.g. replaced lamination rate with a real quote"></div>
+      <button class="quiet" id="logIt">Log this estimate</button>
+      <button class="linkish" id="showCsv">Show as CSV</button>
+      <button class="linkish" id="clearLog">Clear my entries</button>
+    </div>
+    <p class="notes" id="knownNote"></p>
+    <div style="overflow-x:auto"><table class="log" id="logTable"></table></div>
+    <textarea class="csv hidden" id="csvOut" readonly aria-label="Accuracy log as CSV"></textarea>
+  </section>
+
+  </section>
+  <section class="tabpanel hidden" id="tab-sources">
+  <section class="wide" id="libSection">
+    <h2>Where the rates come from</h2>
+    <p class="sub" id="libSub">Public sources collected on November 2, 2026. Prices drift, so check the date before relying on a number.</p>
+    <div style="overflow-x:auto"><table class="src" id="srcTable"></table></div>
+  </section>
+
+  </section>
+  <section class="tabpanel hidden" id="tab-about">
+  <section class="wide about">
+    <h2>How to run it</h2>
+    <p><b>Just open the link.</b> The site calls Claude through its own server, so there is no API key, sign-in or setup for you. Pick one of the five test items or type your own purchase, and click Estimate it. Each estimate makes two short Claude calls: one reads the description into specs, one writes the negotiation explanation.</p>
+    <p><b>Suggested inputs.</b> The five test-item chips fill in ready-made descriptions with known prices to compare against. For a custom item, try "500 custom aluminum enclosures, CNC machined, anodized, made in Mexico", then use Find public sources to replace Claude's placeholder rates with web-sourced ones.</p>
+    <h2 style="margin-top:22px">Limitations</h2>
+    <p>This is a transparent first draft from public data, not a quote. Treat each estimate as a starting point to replace with real supplier numbers.</p>
+    <p><b>Public prices skew toward small buyers.</b> Most rates come from vendor blogs, quote guides and published averages. A large buyer usually pays less than any public source shows. The board needed a production-volume tier for this reason, and its known cost is still below the estimate.</p>
+    <p><b>Rates drift.</b> Most rates were collected November 2, 2026 and the newer ones December 7, 2026. H100 rental prices were rising through 2026. Check the dates on the Sources tab before relying on a number.</p>
+    <p><b>The range reflects disagreement between sources, not a bias they share.</b> Weak evidence gets a wider range on purpose (Estimate rates at least ±50%, Derived at least ±35%), but if every public source is off in the same direction, the range will be too.</p>
+    <p><b>Some templates are thin on evidence.</b> The wedding template prices labor at BLS wages for employed photographers, which leave out the self-employed and probably undervalue an established pro. Its test result is 35% low. The SaaS template estimates a negotiated price from discount data drawn from the same deal database as its known price, so its good result isn't independent proof.</p>
+    <p><b>Claude can be wrong.</b> Claude reads your description into the template and writes the explanation. It can misread units or assume values you didn't give. Every assumed value is highlighted, and the explanation is only given numbers the code already calculated.</p>
+    <p><b>Don't paste confidential quotes into the AI steps.</b> Descriptions go to Anthropic's API. Use the calculator's rate fields for real supplier numbers instead, since those never leave the page.</p>
+    <h2 style="margin-top:22px">How it works</h2>
+    <p>Claude does two jobs: it turns your description into the fixed template for that category, flagging every value it had to assume, and it writes the plain-language explanation. Everything in between is ordinary JavaScript, because a should-cost is a formula and a formula shouldn't be left to a language model. Rates come from the library of public sources on the Sources tab rather than the model's memory. The range comes from 2,000 simulated draws with a fixed random seed, each rate sampled from its low, midpoint and high.</p>
+    <h2 style="margin-top:22px">What changed since mid-quarter (Nov 2 version)</h2>
+    <p>Added a production-volume tier to the board (planned at mid-quarter), wider ranges for weak evidence, wedding photographer and SaaS seat templates with fresh held-out test items, a test bench for all five items, demo mode without a key, a rates-age warning, an evidence-mix bar, tabs, this page, a collection date for every source, and a report header showing the run mode, rate dates and limitations.</p>
+  </section>
+  </section>
+</div>
+<script>
+// ==ENGINE START==
+"use strict";
+const RETRIEVED = "November 2, 2026";
+const RETRIEVED_ISO = "2026-11-02";
+const UPDATED = "December 7, 2026";
+
+const BUCKETS = ["materials", "labor", "processing", "overhead", "waste", "yield", "margin"];
+const BUCKET_LABELS = {
+  materials: "Materials", labor: "Labor", processing: "Processing", overhead: "Overhead",
+  waste: "Waste and scrap", yield: "Yield loss", margin: "Margin"
+};
+
+// Paraphrased summaries of what each public source reports (numbers are the sources' figures).
+const SOURCES = {
+  allpcb_seq: { pub: "AllPCB", title: "Cost-effective HDI PCB manufacturing: optimizing sequential lamination", date: "Jun 2025", url: "https://www.allpcb.com/blog/pcb-manufacturing/cost-effective-hdi-pcb-manufacturing-optimizing-sequential-lamination-processes.html", says: "Puts each lamination cycle at $50 to $100 per panel, laser microvias at $0.50 to $1.00 each, and high-Tg laminate near $5 per sq ft against $2 for standard." },
+  allpcb_hdi: { pub: "AllPCB", title: "HDI manufacturability and cost", date: "Sep 2025", url: "https://www.allpcb.com/allelectrohub/hdi-manufacturability-and-cost", says: "Basic FR-4 laminate at $0.50 to $1.50 per sq ft; each lamination cycle adds 10 to 15% to cost." },
+  atlas_2026: { pub: "AtlasPCB", title: "Multilayer PCB cost in 2026: pricing model from 4 to 20+ layers", date: "Aug 2026", url: "https://www.atlaspcb.com/blog/multilayer-pcb-cost-2026-layer-count-pricing-model/", says: "Low-loss Megtron 6 runs 3 to 5x standard FR-4 on the layers that use it; high-Tg adds 5 to 10%; drilling is 10 to 20% of cost and testing 5 to 10%; yield near 95% at 4 layers, 80 to 85% at 12 and 70 to 75% at 20." },
+  atlas_scaling: { pub: "AtlasPCB", title: "Multilayer PCB cost: why 6-layer costs 65% more than 4-layer", date: "Jun 2026", url: "https://www.atlaspcb.com/blog/multilayer-pcb-cost-scaling-optimization/", says: "Each added layer pair costs $3 to $5 of copper foil and $2 to $4 of prepreg per panel; thick boards add 15 to 20% to drill time; 20+ layer boards see 85 to 90% first-pass yield; low-loss laminates add 40 to 100% to material cost; high-Tg adds 15 to 20%." },
+  atlas_breakdown: { pub: "AtlasPCB", title: "Multilayer PCB cost in 2026: 4 to 16 layer pricing breakdown", date: "Jul 2026", url: "https://www.atlaspcb.com/blog/multilayer-pcb-cost-2026-pricing-breakdown-optimization/", says: "Imaging and etching are 15 to 20% of board cost; first-pass yield 97%+ at 4 layers, 92 to 94% at 12, 88 to 91% at 16." },
+  atlas_hdi: { pub: "AtlasPCB", title: "HDI PCB pricing: 1+N+1 vs 2+N+2 cost breakdown", date: "Jun 2026", url: "https://www.atlaspcb.com/blog/hdi-pcb-cost-1n1-vs-2n2-buildup-pricing/", says: "A second stacked microvia layer needs a copper fill and planarize step costing $30 to $60." },
+  atlas_megtron: { pub: "AtlasPCB", title: "Megtron 6 and 7 PCB", date: "2026", url: "https://www.atlaspcb.com/materials/megtron/", says: "On 20 to 30 layer AI boards, low-loss laminate usually goes only on the 4 to 8 high-speed layers." },
+  pcbsync_megtron: { pub: "PCBSync", title: "Ventec vs Megtron PCB laminate", date: "Apr 2026", url: "https://pcbsync.com/ventec-vs-megtron-pcb-laminate/", says: "Megtron 6 laminate costs at least twice standard FR-4." },
+  pcbsync_cost: { pub: "PCBSync", title: "PCB manufacturing cost: pricing breakdown", date: "Aug 2026", url: "https://pcbsync.com/pcb-manufacturing-cost/", says: "A 100 x 100 mm 4-layer board at 100 pieces costs $4.50 to $7.00; one-time tooling is $90 to $250 for multilayer or HDI." },
+  pcbbuy: { pub: "PCBBUY", title: "How to calculate PCB price in industry", date: "Aug 2026", url: "https://www.pcbbuy.com/news/How-to-Calculate-PCB-Price-in-Industry.html", says: "Basic-board processing runs $50 to $150 per panel in the US or Europe against $10 to $30 in China; overhead $10 to $30 per panel; markup usually 10 to 30%." },
+  pcbelec: { pub: "PCBELEC", title: "4 layer PCB manufacturing process, step by step", date: "Mar 2026", url: "https://www.pcbelec.com/blog/pcb-manufacturing-insights/4-layer-pcb-manufacturing-process-step-by-step-guide-from-inner-layers-to-final-testing.html", says: "Inner-layer imaging, etching and inspection add 30 to 50% to cost compared with a double-sided board." },
+  sierra_seq: { pub: "Sierra Circuits", title: "Sequential lamination to manufacture HDI PCBs", date: "May 2026", url: "https://www.protoexpress.com/blog/how-sequential-lamination-is-performed-to-manufacture-hdi-pcbs/", says: "Recommends keeping HDI boards to 2 or 3 lamination cycles." },
+
+  zerocater: { pub: "Zerocater", title: "How much does office catering cost in Chicago?", date: "Apr 2026", url: "https://zerocater.com/blog/office-catering-cost-chicago/", says: "Works an example of a 50-person drop-off buffet at $32 per person; staffing adds $30 to $50 per server-hour; buffets run 10 to 15% above boxed meals; Chicago sales tax 10.25%." },
+  usecalcpro: { pub: "UseCalcPro", title: "Corporate catering cost calculator, 2026", date: "Oct 2026", url: "https://usecalcpro.com/food/corporate-catering-cost-calculator", says: "Buffet catering runs $25 to $45 per person; drop-off orders carry a flat $15 to $50 fee; buffet service fees are 15 to 18%." },
+  cater2me: { pub: "Cater2.me", title: "Chicago corporate catering: the office lunch guide", date: "Dec 2025", url: "https://cater2.me/blog/2025/12/18/chicago-office-lunch-catering-guide", says: "Chicago drop-off catering averages $25 per person, starting around $17." },
+  roaming: { pub: "Roaming Hunger", title: "The ultimate Chicago office lunch guide", date: "Aug 2025", url: "https://roaminghunger.com/blog/20166/the-ultimate-chicago-office-lunch-guide", says: "Chicago buffet catering starts at $30 per person before taxes and fees." },
+  dishtrack: { pub: "DishTrack", title: "Catering pricing calculator: price events for profit", date: "Apr 2026", url: "https://dishtrack.app/blog/catering-pricing-calculator", says: "A typical buffet lunch runs $6 to $11 per person in food cost." },
+  foodcosting: { pub: "FoodCosting", title: "How to calculate food cost per person for catering", date: "Jul 2026", url: "https://foodcosting.app/blog/how-to-calculate-catering-food-cost-per-person", says: "Trim and cooking yield raises ingredient cost 15 to 20%; caterers add another 10 to 15% for overage." },
+  catercamp: { pub: "CaterCamp", title: "How to price catering per person (2026)", date: "Mar 2026", url: "https://catercamp.com/blog/how-to-price-catering-per-person", says: "Buffets need 15 to 20% more food than plated; 10% net margin is the floor and strong operators reach 15 to 18%." },
+  galley: { pub: "Galley Solutions", title: "How to price a catering menu for profitability", date: "Jul 2026", url: "https://www.galleysolutions.com/blog/how-to-price-a-catering-menu-for-profitability", says: "Illustrates overhead allocation: $10,000 a month across 20 events is $500 per event." },
+  freshbooks: { pub: "FreshBooks", title: "How to charge for catering", date: "May 2025", url: "https://www.freshbooks.com/hub/estimates/estimate-catering-jobs", says: "A good catering profit margin is around 7 to 8%." },
+  ziapilot: { pub: "ZiaPilot", title: "How to price catering per person", date: "Jul 2026", url: "https://ziapilot.com/blog/how-to-price-catering-per-person", says: "A healthy catering operation nets 15 to 25% after labor and overhead." },
+  cynthia: { pub: "Cynthia Concierge", title: "Catering food cost calculator", date: "Dec 2025", url: "https://cynthiaconcierge.com/blog/catering-food-cost-calculator/", says: "Worked example uses $4 per person for packaging." },
+  bls_chi: { pub: "U.S. Bureau of Labor Statistics", title: "Occupational employment and wages in Chicago-Naperville-Elgin, May 2025", date: "Jul 2026", url: "https://www.bls.gov/regions/midwest/news-release/occupationalemploymentandwages_chicago.htm", says: "Food preparation and serving occupations in the Chicago area averaged $18.14 an hour." },
+  bls_nat: { pub: "U.S. Bureau of Labor Statistics", title: "National employment and wage data by occupation, May 2025", date: "May 2026", url: "https://www.bls.gov/news.release/ocwage.t01.htm", says: "National mean wages: food preparation workers $16.96 an hour; food service supervisors $23.59." },
+
+  intuition: { pub: "IntuitionLabs", title: "H100 rental prices compared across 15+ cloud providers", date: "Oct 2026", url: "https://intuitionlabs.ai/articles/h100-rental-prices-cloud-comparison", says: "AWS p5.48xlarge on-demand $55.04 an hour ($6.88 per GPU); AWS Capacity Blocks $5.97 per GPU-hour; Google Cloud a3-highgpu-8g $11.06; Azure ND H100 v5 $12.29." },
+  spheron: { pub: "Spheron", title: "AWS H100 pricing 2026", date: "Oct 2026", url: "https://www.spheron.network/blog/aws-h100-pricing-2026/", says: "A 3-year reserved p5.48xlarge drops to about $24.77 an hour, or $3.10 per GPU." },
+  mercatus_cost: { pub: "Mercatus", title: "NVIDIA H100 price 2026", date: "Oct 2026", url: "https://www.mercatus-ai.com/blog/h100-gpu-cost", says: "H100 rental averaged $3.93 per GPU-hour across 26 providers on Oct 6, 2026, with a range of $1.79 to $12.52." },
+  mercatus_server: { pub: "Mercatus", title: "NVIDIA H100 server price 2026", date: "Oct 2026", url: "https://www.mercatus-ai.com/blog/h100-server-price", says: "An 8-GPU HGX H100 server costs $250,000 to $320,000, typically $285,000; volume orders run 8 to 20% below list; full support adds 8 to 15%." },
+  mercatus_tco: { pub: "Mercatus", title: "The 3-year TCO of owning 100 H100 GPUs", date: "May 2026", url: "https://www.mercatus-ai.com/blog/100-h100-cluster-tco", says: "13 servers cost $3.64M but the ready-to-run cluster is about $4.2M; assumes PUE 1.4, $0.10 per kWh and 1.5 infrastructure engineers; specialist 3-year reserved capacity runs $1.30 to $1.80 per GPU-hour." },
+  amc_value: { pub: "American Compute", title: "HGX H100 server value", date: "Oct 2026", url: "https://www.amcompute.com/gpu-server-values/h100", says: "Uses 10.2 kW per server (the DGX H100 maximum), discounts cash flows at 12%, and models rentals with every hour billed or 80% billed on demand." },
+  amc_life: { pub: "American Compute", title: "GPU depreciation schedules vs resale data", date: "Oct 2026", url: "https://www.amcompute.com/blog/gpu-useful-life-depreciation-schedules", says: "SEC filings show six-year server lives at CoreWeave, Microsoft, Alphabet and Oracle, and five years for a subset of Amazon servers." },
+  cbre: { pub: "CBRE via Data Center Scouts", title: "North America data center trends, H1 2026", date: "Aug 2026", url: "https://datacenterscouts.com/data-center-leasing/", says: "Average asking rent of $204.69 per kW per month for 250 to 500 kW, falling to $165.31 for 10 MW and up, with power billed on top." },
+  metrocolo: { pub: "Metro Colo Advisory", title: "Data center cost 2026", date: "Oct 2026", url: "https://metrocoloadvisory.com/data-center-cost/", says: "Industry average PUE is 1.52; the US average industrial power rate is 9.17 cents per kWh." },
+  gpuperhour: { pub: "GPUPerHour", title: "GPU cluster pricing 2026", date: "Jun 2026", url: "https://gpuperhour.com/gpu-cluster", says: "Reserved cluster capacity on 3 to 12 month terms is typically 25 to 45% below on-demand." },
+  amzn_q3: { pub: "Amazon", title: "Amazon.com announces third quarter 2026 results", date: "Oct 29, 2026", url: "https://ir.aboutamazon.com/news-release/news-release-details/2026/Amazon-com-Announces-Third-Quarter-Results/default.aspx", says: "AWS earned $17.8B of operating income on $46.0B of sales, a 38.7% operating margin." },
+  cloudzero: { pub: "CloudZero", title: "H100 GPU cost in 2026", date: "Oct 2026", url: "https://www.cloudzero.com/blog/h100-gpu-cost/", says: "September 2026 on-demand median of $3.25 per GPU-hour, with rates rising rather than falling." },
+  huaxing: { pub: "Huaxing PCBA", title: "PCB prototype vs mass production: the real cost breakdown", date: "Jul 2026", got: "Dec 7, 2026", url: "https://huaxingpcba.com/blog/prototype-vs-production", says: "Production runs process 100+ panels at once, and per-panel processing cost drops about 60% when equipment is fully loaded; a 500-piece run captures most of the volume benefit." },
+  pcbcart_cost: { pub: "PCBCart", title: "How much does a printed circuit board cost?", date: "Oct 2026", got: "Dec 7, 2026", url: "https://www.pcbcart.com/article/content/how-much-does-a-pcb-cost.html", says: "Bulk orders of multilayer boards can cost 20 to 50% less than low-volume orders." },
+  pcbcart_proto: { pub: "PCBCart", title: "How much does pricing change between prototype and mass production runs?", date: "Jul 2026", got: "Dec 7, 2026", url: "https://www.pcbcart.com/article/content/proto-to-production-pricing.html", says: "Most of the per-unit improvement happens by 500 to 1,000 units; beyond that, savings level off." },
+  theknot: { pub: "The Knot", title: "Average wedding photographer cost (2026 Real Weddings Study)", date: "May 2026", got: "Dec 7, 2026", url: "https://www.theknot.com/content/average-cost-wedding-photographer", says: "Couples married in 2025 paid an average of $3,000 for a professional photographer (survey of 10,474 couples)." },
+  haiku: { pub: "Haiku Photography", title: "How much does wedding photography cost? (2026 pricing guide)", date: "Oct 2026", got: "Dec 7, 2026", url: "https://haikuphotography.com/how-much-does-wedding-photography-cost/", says: "Using The Knot's quartiles, a quote between $2,500 and $4,000 is the going rate for a full wedding day." },
+  keh: { pub: "KEH", title: "The real cost of shooting a wedding", date: "Mar 2026", got: "Dec 7, 2026", url: "https://www.keh.com/expert-advice/photography/the-real-cost-of-shooting-a-wedding-budget-guide/", says: "Each hour of shooting brings 2 to 3 hours of work behind the scenes; second shooters run $50 to $100+ an hour; albums cost photographers $200 to $600 wholesale." },
+  wildcoast: { pub: "Wild Coast Photography", title: "Wedding photography cost of doing business breakdown", date: "Aug 2026", got: "Dec 7, 2026", url: "https://www.wildcoastphoto.com/blog/wedding-photography-cost-breakdown", says: "One photographer's averages per wedding: about 8 hours of travel and 30 hours of culling and editing." },
+  hendra: { pub: "William Hendra Photography", title: "Why is wedding photography expensive?", date: "Apr 2026", got: "Dec 7, 2026", url: "https://wrhphotography.com/why-is-wedding-photography-expensive/", says: "Business costs (insurance, advertising, mileage and more) averaged about $800 per wedding; self-employment tax is 15.3%." },
+  chipman: { pub: "Sam Chipman Photography", title: "Why is wedding photography so expensive?", date: "Jan 2026", got: "Dec 7, 2026", url: "https://www.samchipmanphotography.com/why-is-wedding-photography-expensive/", says: "Business costs of about £20,000 a year average about £500 per wedding across 40 weddings." },
+  bls_photo: { pub: "U.S. Bureau of Labor Statistics", title: "National occupational wages, May 2025: photographers", date: "May 2026", got: "Dec 7, 2026", url: "https://www.bls.gov/news.release/ocwage.t01.htm", says: "Employed photographers: median $21.47 an hour, mean $26.64; the top 10% earn more than $44.14. Self-employed photographers, about two-thirds of the field, are not included." },
+  vendr_slack: { pub: "Vendr", title: "Slack cost per user: real pricing by plan in 2026", date: "Mar 2026", got: "Dec 7, 2026", url: "https://www.vendr.com/blog/slack-cost-per-user-real-pricing-by-plan-in-2026", says: "From 535 verified purchases, Business+ buyers paid a median of $13.53 per user per month, typically $13.50 to $14.25; most companies negotiate 10 to 20% below benchmark levels." },
+  vendr_market: { pub: "Vendr", title: "Slack software pricing and plans 2026", date: "Feb 2026", got: "Dec 7, 2026", url: "https://www.vendr.com/marketplace/slack", says: "Small teams of 10 to 50 users typically pay close to list; mid-market buyers commonly get below-list pricing on multi-year terms." },
+  slack_list: { pub: "Zapro (verified against slack.com)", title: "Slack pricing: Pro vs Business+", date: "Oct 2026", got: "Dec 7, 2026", url: "https://zapro.ai/vendor/slack-pricing/", says: "Business+ lists at $15 per user per month on annual billing, $18 monthly." },
+  crm_fy26: { pub: "Salesforce", title: "Fourth quarter and fiscal 2026 results", date: "Feb 2026", got: "Dec 7, 2026", url: "https://investor.salesforce.com/news/news-details/2026/Salesforce-Delivers-Record-Fourth-Quarter-Fiscal-2026-Results/default.aspx", says: "Fiscal 2026 revenue of $41.5B with a 20.1% GAAP operating margin; sales and marketing cost $14.3B and R&D $6.0B." },
+  crm_gm: { pub: "SEC-API analysis of Salesforce filings", title: "Financial analysis, August 2026: Salesforce", date: "Aug 2026", got: "Dec 7, 2026", url: "https://sec-api.io/insights/financial-analysis-august-2026-salesforce-inc", says: "Salesforce's gross margin was 77.7% in fiscal 2026." },
+  thunder: { pub: "Thunder Compute", title: "AWS P5 pricing vs Thunder Compute", date: "Oct 2026", url: "https://www.thundercompute.com/blog/aws-p5-vs-thunder-compute", says: "AWS charges $0.08 per GB-month for EBS storage and $0.09 per GB of egress." }
+};
+
+function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+function pctTxt(f, d = 0) { return (f * 100).toFixed(d).replace(/\.0+$/, "") + "%"; }
+
+// ---------- PCB ----------
+function pcbYieldRange(layers) {
+  if (layers >= 20) return { low: 0.70, mid: 0.80, high: 0.90 };
+  if (layers >= 12) return { low: 0.80, mid: 0.87, high: 0.94 };
+  if (layers >= 6) return { low: 0.90, mid: 0.93, high: 0.96 };
+  return { low: 0.95, mid: 0.965, high: 0.98 };
+}
+
+const PCB = {
+  id: "pcb", name: "Bare circuit board", unit: "board", unitPlural: "boards", qtyKey: "quantity",
+  inputs: [
+    { key: "width_mm", label: "Width", unit: "mm", type: "number", min: 5, max: 600, step: 1, def: 100 },
+    { key: "length_mm", label: "Length", unit: "mm", type: "number", min: 5, max: 600, step: 1, def: 80 },
+    { key: "layers", label: "Layer count", unit: "layers", type: "number", min: 1, max: 60, step: 1, def: 6 },
+    { key: "construction", label: "Construction", type: "select", options: ["Standard", "Backdrill", "HDI"], def: "Standard" },
+    { key: "buildup_per_side", label: "HDI build-up layers per side", unit: "e.g. 2 means 2+N+2", type: "number", min: 0, max: 4, step: 1, def: 0 },
+    { key: "lowloss_layers", label: "Layers on low-loss laminate", unit: "Megtron 6 class", type: "number", min: 0, max: 60, step: 1, def: 0 },
+    { key: "base_material", label: "Base laminate", type: "select", options: ["Standard FR-4", "High-Tg FR-4"], def: "Standard FR-4" },
+    { key: "holes_per_board", label: "Drilled holes per board", unit: "holes", type: "number", min: 0, max: 200000, step: 100, def: 500 },
+    { key: "backdrill_holes", label: "Backdrilled holes per board", unit: "holes", type: "number", min: 0, max: 50000, step: 10, def: 0 },
+    { key: "quantity", label: "Order quantity", unit: "boards", type: "number", min: 1, max: 10000000, step: 1, def: 1000 },
+    { key: "panel", label: "Production panel", type: "select", options: ["18 x 24 in", "21 x 24 in"], def: "18 x 24 in" },
+    { key: "region", label: "Fabrication region", type: "select", options: ["US", "Asia"], def: "US" }
+  ],
+  rates: [
+    { id: "PCB_MAT", group: "Materials", label: "Laminate, prepreg and foil per layer", unit: "$ per layer per 18 x 24 in panel", low: 2.5, mid: 3.5, high: 4.5, fmt: "money", tag: "derived", src: ["atlas_scaling", "allpcb_hdi"], note: "Derived from AtlasPCB's foil and prepreg cost per added layer pair; AllPCB's per-sq-ft laminate prices land in the same range." },
+    { id: "PCB_HTG", group: "Materials", label: "High-Tg laminate premium", unit: "% over standard FR-4", low: 0.05, mid: 0.125, high: 0.20, fmt: "pct", tag: "sourced", src: ["atlas_2026", "atlas_scaling"] },
+    { id: "PCB_LL", group: "Materials", label: "Low-loss laminate multiplier", unit: "x standard FR-4, per layer", low: 2.0, mid: 3.5, high: 5.0, fmt: "mult", tag: "sourced", src: ["atlas_2026", "pcbsync_megtron"], note: "Sources disagree: another AtlasPCB article says low-loss adds only 40 to 100% to material cost." },
+    { id: "PCB_INNER", group: "Processing", label: "Inner-layer imaging, etch and inspection", unit: "$ per inner layer per panel", low: 3, mid: 14, high: 25, fmt: "money", tag: "derived", src: ["pcbelec", "pcbbuy", "atlas_breakdown"], note: "Two derivations disagree by about 8x. High end: PCBELEC's 30 to 50% inner-layer premium applied to PCBBUY's US panel cost. Low end: AtlasPCB's 15 to 20% imaging share scaled from the materials line." },
+    { id: "PCB_OUTER", group: "Processing", label: "Outer layers, plating, mask and finish", unit: "$ per panel", low: 50, mid: 100, high: 150, fmt: "money", tag: "sourced", src: ["pcbbuy"] },
+    { id: "PCB_LAM", group: "Processing", label: "Lamination press cycle", unit: "$ per cycle per panel", low: 50, mid: 75, high: 100, fmt: "money", tag: "sourced", src: ["allpcb_seq"] },
+    { id: "PCB_DRILL", group: "Processing", label: "Mechanical drilling", unit: "$ per hole", low: 0.001, mid: 0.003, high: 0.006, fmt: "money4", tag: "derived", src: ["pcbsync_cost", "atlas_2026"], note: "Weak: PCBSync's 4-layer board price times AtlasPCB's 10 to 20% drilling share, divided by an assumed 500 holes." },
+    { id: "PCB_AR", group: "Processing", label: "Thick-board drilling premium (20+ layers)", unit: "% extra drill time", low: 0.15, mid: 0.175, high: 0.20, fmt: "pct", tag: "sourced", src: ["atlas_scaling"] },
+    { id: "PCB_LASER", group: "Processing", label: "Laser microvia drilling", unit: "$ per microvia layer per panel", low: 10, mid: 25, high: 40, fmt: "money", tag: "estimate", src: ["allpcb_seq"], note: "Unsourced estimate. AllPCB's $0.50 to $1.00 per via is prototype pricing and would imply thousands of dollars per board at real via counts, so it isn't used." },
+    { id: "PCB_FILL", group: "Processing", label: "Via fill and planarize", unit: "$ per stacked build-up level per panel", low: 30, mid: 45, high: 60, fmt: "money", tag: "sourced", src: ["atlas_hdi"] },
+    { id: "PCB_BACKDRILL", group: "Processing", label: "Backdrilling", unit: "$ per backdrilled hole", low: 0.01, mid: 0.02, high: 0.04, fmt: "money4", tag: "estimate", src: [] },
+    { id: "PCB_TEST", group: "Processing", label: "Electrical test and inspection", unit: "% of processing cost", low: 0.05, mid: 0.075, high: 0.10, fmt: "pct", tag: "sourced", src: ["atlas_2026"] },
+    { id: "PCB_OH", group: "Overhead", label: "Plant overhead", unit: "$ per panel", low: 10, mid: 20, high: 30, fmt: "money", tag: "sourced", src: ["pcbbuy"] },
+    { id: "PCB_NRE", group: "Overhead", label: "Tooling and setup", unit: "$ per order", low: 90, mid: 170, high: 250, fmt: "money", tag: "sourced", src: ["pcbsync_cost"] },
+    { id: "PCB_YIELD", group: "Yield and margin", label: "Final yield", unit: "% of boards that pass", low: 0.70, mid: 0.80, high: 0.90, fmt: "pct", tag: "sourced", src: ["atlas_2026", "atlas_scaling", "atlas_breakdown"], dyn: (inp) => pcbYieldRange(inp.layers), note: "Range follows the layer count. Sources conflict at 20+ layers: 70 to 75% in one AtlasPCB article, 85 to 90% in another." },
+    { id: "PCB_MARGIN", group: "Yield and margin", label: "Fabricator margin", unit: "% markup on cost", low: 0.10, mid: 0.20, high: 0.30, fmt: "pct", tag: "sourced", src: ["pcbbuy"] },
+    { id: "PCB_VOL", group: "Volume", label: "Production-volume processing multiplier", unit: "x prototype-level processing cost, at 500+ boards", low: 0.40, mid: 0.60, high: 0.80, fmt: "mult", tag: "sourced", src: ["huaxing", "pcbcart_cost", "pcbcart_proto"], note: "Most public processing rates are prototype or small-batch prices. Sources put production savings at 20 to 60%, mostly reached by 500 to 1,000 units. Applied in full at 500+ boards, half below 500, none under 50. Added Dec 7 as planned at mid-quarter." },
+    { id: "PCB_ASIA", group: "Region", label: "Asia processing-cost multiplier", unit: "x US, used only when region is Asia", low: 0.2, mid: 0.2, high: 0.2, fmt: "mult", tag: "sourced", src: ["pcbbuy"], note: "Single vendor-blog claim, probably overstated. Treat the Asia setting as a stress test, not a forecast." }
+  ],
+  compute(inp, r) {
+    const W = inp.panel === "21 x 24 in" ? 533.4 : 457.2, L = 609.6;
+    const border = 25.4, gap = 5;
+    const uw = W - 2 * border, ul = L - 2 * border;
+    const w = +inp.width_mm, l = +inp.length_mm;
+    const fit = (a, b) => Math.floor((uw + gap) / (a + gap)) * Math.floor((ul + gap) / (b + gap));
+    const bpp = Math.max(fit(w, l), fit(l, w));
+    if (!(w > 0 && l > 0) || !(bpp > 0)) return { error: "The board doesn't fit on the production panel. Check the dimensions or try the 21 x 24 in panel." };
+    const util = (bpp * w * l) / (W * L);
+    const areaF = (W * L) / (457.2 * 609.6);
+    const layers = Math.max(1, Math.round(inp.layers));
+    const hdi = inp.construction === "HDI";
+    const bu = hdi ? clamp(Math.round(inp.buildup_per_side || 1), 1, 4) : 0;
+    const nLL = clamp(Math.round(inp.lowloss_layers || 0), 0, layers);
+    const baseMult = inp.base_material === "High-Tg FR-4" ? 1 + r.PCB_HTG : 1;
+    const mix = ((layers - nLL) * baseMult + nLL * r.PCB_LL) / layers;
+    const reg = inp.region === "Asia" ? r.PCB_ASIA : 1;
+    const holes = Math.max(0, +inp.holes_per_board || 0);
+    const bdHoles = Math.max(0, +inp.backdrill_holes || 0);
+    const qty = Math.max(1, Math.round(inp.quantity || 1));
+
+    const mat = layers * r.PCB_MAT * areaF * mix;
+    const innerN = Math.max(0, layers - 2);
+    const inner = innerN * r.PCB_INNER * areaF * reg;
+    const outer = r.PCB_OUTER * areaF * reg;
+    const cycles = 1 + bu;
+    const lam = cycles * r.PCB_LAM * areaF * reg;
+    const drill = holes * bpp * r.PCB_DRILL * (layers >= 20 ? 1 + r.PCB_AR : 1) * reg;
+    const laser = 2 * bu * r.PCB_LASER * areaF * reg;
+    const fill = Math.max(0, bu - 1) * r.PCB_FILL * areaF * reg;
+    const bd = bdHoles * bpp * r.PCB_BACKDRILL * reg;
+    const volF = qty >= 500 ? r.PCB_VOL : qty >= 50 ? 1 - (1 - r.PCB_VOL) / 2 : 1;
+    const conv = (inner + outer + lam + drill + laser + fill + bd) * volF;
+    const test = conv * r.PCB_TEST;
+    const oh = r.PCB_OH * areaF * reg;
+    const panel = mat + conv + test + oh;
+    const perBoard = panel / bpp;
+    const Y = clamp(r.PCB_YIELD, 0.05, 1);
+    const yieldLoss = perBoard * (1 / Y - 1);
+    const nre = r.PCB_NRE / qty;
+    const cost = perBoard + yieldLoss + nre;
+    const margin = cost * r.PCB_MARGIN;
+    const s = util / bpp;
+    const lines = [
+      { b: "materials", label: `Laminate, prepreg and foil, ${layers} layers` + (nLL ? `, ${nLL} on low-loss` : ""), v: mat * s, rates: ["PCB_MAT", "PCB_HTG", "PCB_LL"] },
+      { b: "processing", label: `Inner-layer imaging, etch and inspection, ${innerN} layers`, v: inner * s * volF, rates: ["PCB_INNER"] },
+      { b: "processing", label: "Outer layers, plating, mask and finish", v: outer * s * volF, rates: ["PCB_OUTER"] },
+      { b: "processing", label: `Lamination, ${cycles} press cycle${cycles > 1 ? "s" : ""}`, v: lam * s * volF, rates: ["PCB_LAM"] },
+      { b: "processing", label: `Mechanical drilling, ${holes.toLocaleString()} holes`, v: drill * s * volF, rates: ["PCB_DRILL", "PCB_AR"] }
+    ];
+    if (hdi) lines.push({ b: "processing", label: `Laser microvias, ${2 * bu} build-up layers`, v: laser * s * volF, rates: ["PCB_LASER"] });
+    if (hdi && bu > 1) lines.push({ b: "processing", label: `Via fill and planarize, ${bu - 1} stacked level${bu > 2 ? "s" : ""}`, v: fill * s * volF, rates: ["PCB_FILL"] });
+    if (bd > 0) lines.push({ b: "processing", label: `Backdrilling, ${bdHoles.toLocaleString()} holes`, v: bd * s * volF, rates: ["PCB_BACKDRILL"] });
+    lines.push(
+      { b: "processing", label: "Electrical test and inspection", v: test * s, rates: ["PCB_TEST"] },
+      { b: "overhead", label: "Plant overhead", v: oh * s, rates: ["PCB_OH"] },
+      { b: "overhead", label: `Tooling and setup, spread over ${qty.toLocaleString()} boards`, v: nre, rates: ["PCB_NRE"] },
+      { b: "waste", label: `Unused panel area, ${pctTxt(1 - util)} of each panel`, v: panel * (1 - util) / bpp, rates: [] },
+      { b: "yield", label: `Scrapped boards at ${pctTxt(Y, 1)} yield`, v: yieldLoss, rates: ["PCB_YIELD"] },
+      { b: "margin", label: `Fabricator margin, ${pctTxt(r.PCB_MARGIN, 1)} markup`, v: margin, rates: ["PCB_MARGIN"] }
+    );
+    return {
+      perUnit: cost + margin, qty,
+      lines,
+      facts: [
+        ["Boards per panel", String(bpp)],
+        ["Panel used", pctTxt(util)],
+        ["Press cycles", String(cycles)],
+        ["Yield", pctTxt(Y, 1)],
+        ["Region", inp.region || "US"],
+        ["Volume tier", volF === 1 ? "prototype" : volF === r.PCB_VOL ? "production (500+)" : "small batch"]
+      ],
+      notes: [
+        "Labor sits inside the processing rates, because public sources quote fabrication per panel rather than per hour.",
+        "Processing rows include the production-volume multiplier, since most public processing prices are prototype or small-batch quotes.",
+        "Driver rows are each board's share of the panel it uses; the unused panel area is shown on its own row, the way Julius showed panel scrap."
+      ]
+    };
+  },
+  benchmark: { low: 450, high: 550, kind: "Known cost", label: "Actual cost of my 26-layer HDI test board (from work, not a public source)", src: [] },
+  test: {
+    id: "pcb", chip: "26-layer HDI board",
+    description: "Bare PCB fabrication only: 26 layers, HDI construction, 360 x 210 mm, 1,000 boards, made in the US.",
+    inputs: { width_mm: 360, length_mm: 210, layers: 26, construction: "HDI", buildup_per_side: 2, lowloss_layers: 6, base_material: "High-Tg FR-4", holes_per_board: 15000, backdrill_holes: 0, quantity: 1000, panel: "18 x 24 in", region: "US" },
+    assumed: {
+      buildup_per_side: "Not in the description. 2+N+2 is the middle of the 1 to 3 build-ups the sources describe.",
+      lowloss_layers: "Not in the description. AtlasPCB says 20 to 30 layer AI boards put low-loss laminate on 4 to 8 layers.",
+      base_material: "Not in the description. Boards this thick are rarely built on standard-Tg laminate.",
+      holes_per_board: "Not in the description. A placeholder for a large, dense board; replace with the drill file count."
+    }
+  }
+};
+
+// ---------- Catering ----------
+const CATERING = {
+  id: "catering", name: "Catered meal", unit: "guest", unitPlural: "guests", qtyKey: "guests",
+  inputs: [
+    { key: "guests", label: "Guests", unit: "people", type: "number", min: 1, max: 5000, step: 1, def: 50 },
+    { key: "service_style", label: "Service style", type: "select", options: ["Drop-off buffet", "Boxed lunch", "Staffed buffet"], def: "Drop-off buffet" },
+    { key: "servers", label: "Servers on site", unit: "staffed buffet only", type: "number", min: 0, max: 100, step: 1, def: 0 },
+    { key: "service_hours", label: "Hours of service", unit: "per server", type: "number", min: 0, max: 24, step: 0.5, def: 0 }
+  ],
+  rates: [
+    { id: "CAT_FOOD", group: "Food", label: "Ingredient cost per guest", unit: "$ per guest, as served", low: 6, mid: 8.5, high: 11, fmt: "money", tag: "sourced", src: ["dishtrack"] },
+    { id: "CAT_YIELD", group: "Food", label: "Trim and cooking loss", unit: "% added to ingredient cost", low: 0.15, mid: 0.175, high: 0.20, fmt: "pct", tag: "sourced", src: ["foodcosting"] },
+    { id: "CAT_OVER", group: "Food", label: "Buffet overproduction and buffer", unit: "% extra food, buffets only", low: 0.10, mid: 0.15, high: 0.20, fmt: "pct", tag: "sourced", src: ["foodcosting", "catercamp"] },
+    { id: "CAT_DISP", group: "Food", label: "Disposables and serving gear", unit: "$ per guest", low: 2, mid: 3, high: 4, fmt: "money", tag: "estimate", src: ["cynthia"], note: "Mostly unsourced; one blog example uses $4 per person for packaging." },
+    { id: "CAT_KHRS", group: "Labor", label: "Kitchen labor", unit: "hours per guest", low: 0.10, mid: 0.15, high: 0.20, fmt: "num", tag: "estimate", src: [] },
+    { id: "CAT_WAGE", group: "Labor", label: "Kitchen and delivery wage", unit: "$ per hour", low: 16.96, mid: 18.14, high: 23.59, fmt: "money", tag: "sourced", src: ["bls_chi", "bls_nat"] },
+    { id: "CAT_BURDEN", group: "Labor", label: "Payroll taxes and benefits", unit: "% on top of wages", low: 0.15, mid: 0.20, high: 0.30, fmt: "pct", tag: "estimate", src: [] },
+    { id: "CAT_DHRS", group: "Labor", label: "Delivery and setup crew time", unit: "hours per event", low: 2, mid: 3, high: 4, fmt: "num", tag: "estimate", src: [] },
+    { id: "CAT_SERVER", group: "Labor", label: "Server rate", unit: "$ per server-hour, staffed only", low: 30, mid: 40, high: 50, fmt: "money", tag: "sourced", src: ["zerocater"] },
+    { id: "CAT_VEH", group: "Delivery and overhead", label: "Vehicle and fuel", unit: "$ per event", low: 15, mid: 32.5, high: 50, fmt: "money", tag: "sourced", src: ["usecalcpro"], note: "Proxy: the flat drop-off fee caterers charge." },
+    { id: "CAT_OH", group: "Delivery and overhead", label: "Kitchen rent, insurance and admin", unit: "$ per event", low: 150, mid: 325, high: 500, fmt: "money", tag: "derived", src: ["galley"], note: "High end from Galley's example of $10,000 a month over 20 events; the low end assumes a busier drop-off kitchen and is unsourced." },
+    { id: "CAT_MARGIN", group: "Margin", label: "Caterer net margin", unit: "% of price", low: 0.07, mid: 0.16, high: 0.25, fmt: "pct", tag: "sourced", src: ["freshbooks", "catercamp", "ziapilot"] }
+  ],
+  compute(inp, r) {
+    const g = Math.max(1, Math.round(inp.guests || 1));
+    const style = inp.service_style || "Drop-off buffet";
+    const buffet = style !== "Boxed lunch";
+    const staffed = style === "Staffed buffet";
+    const food = r.CAT_FOOD * g;
+    const yl = food * r.CAT_YIELD;
+    const over = buffet ? (food + yl) * r.CAT_OVER : 0;
+    const disp = r.CAT_DISP * g;
+    const burden = 1 + r.CAT_BURDEN;
+    const kitchen = r.CAT_KHRS * g * r.CAT_WAGE * burden;
+    const delivery = r.CAT_DHRS * r.CAT_WAGE * burden;
+    const servers = staffed ? (inp.servers || 0) * (inp.service_hours || 0) * r.CAT_SERVER : 0;
+    const veh = r.CAT_VEH, oh = r.CAT_OH;
+    const cost = food + yl + over + disp + kitchen + delivery + servers + veh + oh;
+    const m = clamp(r.CAT_MARGIN, 0, 0.9);
+    const price = cost / (1 - m);
+    const lines = [
+      { b: "materials", label: `Ingredients, ${g} guests`, v: food / g, rates: ["CAT_FOOD"] },
+      { b: "materials", label: "Disposables and serving gear", v: disp / g, rates: ["CAT_DISP"] },
+      { b: "labor", label: `Kitchen labor, ${(r.CAT_KHRS * g).toFixed(1)} hours`, v: kitchen / g, rates: ["CAT_KHRS", "CAT_WAGE", "CAT_BURDEN"] },
+      { b: "labor", label: `Delivery and setup crew, ${r.CAT_DHRS} hours`, v: delivery / g, rates: ["CAT_DHRS", "CAT_WAGE", "CAT_BURDEN"] }
+    ];
+    if (staffed) lines.push({ b: "labor", label: `Servers, ${inp.servers || 0} for ${inp.service_hours || 0} hours`, v: servers / g, rates: ["CAT_SERVER"] });
+    lines.push(
+      { b: "processing", label: "Vehicle and fuel", v: veh / g, rates: ["CAT_VEH"] },
+      { b: "overhead", label: "Kitchen rent, insurance and admin", v: oh / g, rates: ["CAT_OH"] },
+      { b: "waste", label: buffet ? "Buffet overproduction and buffer" : "Overproduction (none for boxed meals)", v: over / g, rates: ["CAT_OVER"] },
+      { b: "yield", label: "Trim and cooking loss", v: yl / g, rates: ["CAT_YIELD"] },
+      { b: "margin", label: `Caterer margin, ${pctTxt(m, 1)} of price`, v: (price - cost) / g, rates: ["CAT_MARGIN"] }
+    );
+    return {
+      perUnit: price / g, qty: g, lines,
+      facts: [["Guests", String(g)], ["Style", style], ["Order total", null]],
+      notes: ["Prices are before sales tax, which a should-cost leaves out because it isn't negotiable. Chicago adds 10.25% on prepared food."]
+    };
+  },
+  benchmark: { low: 25, high: 45, kind: "Published price", label: "Chicago drop-off and buffet lunch prices per guest, before tax and fees", src: ["usecalcpro", "zerocater", "cater2me", "roaming"] },
+  test: {
+    id: "catering", chip: "Office lunch for 75",
+    description: "Drop-off buffet lunch for 75 people at our Chicago office: two hot entrees, sides, salad, dessert and drinks. The caterer delivers and sets up chafing dishes, no servers.",
+    inputs: { guests: 75, service_style: "Drop-off buffet", servers: 0, service_hours: 0 },
+    assumed: {}
+  }
+};
+
+// ---------- Cloud GPU ----------
+const CLOUD_LIST = [
+  { id: "aws_od", label: "AWS p5.48xlarge, on-demand", rate: 6.88, ondemand: true, src: "intuition" },
+  { id: "aws_cb", label: "AWS Capacity Blocks, prepaid", rate: 5.97, ondemand: false, src: "intuition" },
+  { id: "aws_3y", label: "AWS 3-year reserved", rate: 3.10, ondemand: false, src: "spheron" },
+  { id: "gcp_od", label: "Google Cloud a3-highgpu-8g, on-demand", rate: 11.06, ondemand: true, src: "intuition" },
+  { id: "az_od", label: "Azure ND96isr H100 v5, on-demand", rate: 12.29, ondemand: true, src: "intuition" },
+  { id: "mkt_avg", label: "Market average across 26 providers, on-demand", rate: 3.93, ondemand: true, src: "mercatus_cost" },
+  { id: "mkt_med", label: "Market median, on-demand, September 2026", rate: 3.25, ondemand: true, src: "cloudzero" },
+  { id: "lt_3y", label: "Specialist provider, 3-year reserved", rate: 1.55, ondemand: false, src: "mercatus_tco" }
+];
+const STORAGE_PER_GB_MONTH = 0.08, EGRESS_PER_GB = 0.09;
+
+const CLOUD = {
+  id: "cloud", name: "Cloud GPU contract", unit: "GPU-hour", unitPlural: "GPU-hours", qtyKey: null,
+  bucketLabels: { materials: "Hardware", labor: "Operations staff", processing: "Power", overhead: "Data center space", waste: "Waste", yield: "Idle capacity", margin: "Margin" },
+  inputs: [
+    { key: "gpus", label: "GPUs", unit: "H100 SXM, in 8-GPU nodes", type: "number", min: 1, max: 100000, step: 1, def: 8 },
+    { key: "term_months", label: "Contract term", unit: "months", type: "number", min: 1, max: 60, step: 1, def: 12 },
+    { key: "hours_per_month", label: "Hours reserved per month", unit: "730 is 24/7", type: "number", min: 1, max: 744, step: 1, def: 730 },
+    { key: "storage_tb", label: "Persistent storage", unit: "TB", type: "number", min: 0, max: 100000, step: 1, def: 0 },
+    { key: "egress_tb_month", label: "Data egress", unit: "TB per month", type: "number", min: 0, max: 100000, step: 1, def: 0 }
+  ],
+  rates: [
+    { id: "GPU_SERVER", group: "Hardware", label: "8-GPU HGX H100 server", unit: "$ per server", low: 250000, mid: 285000, high: 320000, fmt: "money", tag: "sourced", src: ["mercatus_server"] },
+    { id: "GPU_VOL", group: "Hardware", label: "Volume discount on servers", unit: "% below list", low: 0.08, mid: 0.14, high: 0.20, fmt: "pct", tag: "sourced", src: ["mercatus_server"] },
+    { id: "GPU_NET", group: "Hardware", label: "Network fabric, storage and integration", unit: "% of server cost", low: 0.10, mid: 0.15, high: 0.20, fmt: "pct", tag: "derived", src: ["mercatus_tco"], note: "From Mercatus's 100-GPU build: $4.2M ready to run against $3.64M of servers." },
+    { id: "GPU_SUPPORT", group: "Hardware", label: "Support contract and spares", unit: "% of server cost", low: 0.08, mid: 0.115, high: 0.15, fmt: "pct", tag: "sourced", src: ["mercatus_server"] },
+    { id: "GPU_LIFE", group: "Hardware", label: "Depreciation life", unit: "years", low: 3, mid: 4.5, high: 6, fmt: "num", tag: "sourced", src: ["amc_life"], note: "Six years at CoreWeave, Microsoft and Alphabet per their filings; critics argue the economic life is closer to three." },
+    { id: "GPU_WACC", group: "Hardware", label: "Cost of capital", unit: "% per year", low: 0.08, mid: 0.12, high: 0.15, fmt: "pct", tag: "estimate", src: ["amc_value"], note: "American Compute discounts at 12%; the range around it is an estimate." },
+    { id: "GPU_KW", group: "Power", label: "Power per server at full load", unit: "kW", low: 10.2, mid: 10.2, high: 10.2, fmt: "num", tag: "sourced", src: ["amc_value"] },
+    { id: "GPU_LOAD", group: "Power", label: "Average load", unit: "% of full power", low: 0.60, mid: 0.70, high: 0.85, fmt: "pct", tag: "estimate", src: ["mercatus_tco"], note: "Mercatus uses 70%; the range is an estimate." },
+    { id: "GPU_PUE", group: "Power", label: "Power usage effectiveness (PUE)", unit: "facility kW per IT kW", low: 1.2, mid: 1.4, high: 1.52, fmt: "num", tag: "sourced", src: ["mercatus_tco", "metrocolo"] },
+    { id: "GPU_KWH", group: "Power", label: "Electricity", unit: "$ per kWh", low: 0.08, mid: 0.10, high: 0.12, fmt: "money3", tag: "sourced", src: ["mercatus_tco", "metrocolo"] },
+    { id: "GPU_COLO", group: "Space and staff", label: "Colocation, excluding power", unit: "$ per kW per month", low: 165, mid: 185, high: 205, fmt: "money", tag: "sourced", src: ["cbre"] },
+    { id: "GPU_OPS_FTE", group: "Space and staff", label: "Infrastructure engineers", unit: "per 100 GPUs", low: 1.0, mid: 1.5, high: 2.0, fmt: "num", tag: "sourced", src: ["mercatus_tco"], note: "Mercatus staffs a 100-GPU cluster with 1.5; the range is an estimate. A large provider likely needs fewer." },
+    { id: "GPU_FTE_COST", group: "Space and staff", label: "Fully loaded cost per engineer", unit: "$ per year", low: 150000, mid: 200000, high: 250000, fmt: "money", tag: "estimate", src: [] },
+    { id: "GPU_BILLED", group: "Utilization and margin", label: "Share of hours the provider bills", unit: "% of hours", low: 0.80, mid: 0.90, high: 1.00, fmt: "pct", tag: "sourced", src: ["amc_value"], note: "American Compute models every hour billed under contract and 80% billed on demand." },
+    { id: "GPU_MARGIN", group: "Utilization and margin", label: "Provider operating margin", unit: "% of price", low: 0.10, mid: 0.244, high: 0.387, fmt: "pct", tag: "sourced", src: ["amzn_q3"], note: "High end is AWS's Q3 2026 operating margin across all services; the 10% low end is an estimate for a thin-margin specialist." },
+    { id: "GPU_TERM", group: "List rates", label: "Reserved-term discount off on-demand", unit: "% off, 3 to 12 month terms", low: 0.25, mid: 0.35, high: 0.45, fmt: "pct", tag: "sourced", src: ["gpuperhour"], listOnly: true }
+  ],
+  compute(inp, r) {
+    const gpus = Math.max(1, Math.round(inp.gpus || 1));
+    const months = Math.max(1, +inp.term_months || 1);
+    const hpm = clamp(+inp.hours_per_month || 730, 1, 744);
+    const capex = r.GPU_SERVER * (1 - r.GPU_VOL) * (1 + r.GPU_NET + r.GPU_SUPPORT);
+    const life = Math.max(0.5, r.GPU_LIFE), wacc = Math.max(0, r.GPU_WACC);
+    const crf = wacc > 0 ? wacc / (1 - Math.pow(1 + wacc, -life)) : 1 / life;
+    const H = 8 * 8760;
+    const dep = capex / life / H;
+    const ret = capex * crf / H - dep;
+    const energy = r.GPU_KW * r.GPU_LOAD * r.GPU_PUE * 8760 * r.GPU_KWH / H;
+    const colo = r.GPU_COLO * r.GPU_KW * 12 / H;
+    const ops = (r.GPU_OPS_FTE / 100) * 8 * r.GPU_FTE_COST / H;
+    const avail = dep + ret + energy + colo + ops;
+    const billed = clamp(r.GPU_BILLED, 0.05, 1);
+    const idle = avail * (1 / billed - 1);
+    const cost = avail + idle;
+    const m = clamp(r.GPU_MARGIN, 0, 0.9);
+    const price = cost / (1 - m);
+    const qty = gpus * hpm * months;
+    const addonsMonthly = (inp.storage_tb || 0) * 1000 * STORAGE_PER_GB_MONTH + (inp.egress_tb_month || 0) * 1000 * EGRESS_PER_GB;
+    const lines = [
+      { b: "materials", label: `Servers, fabric and spares, depreciated over ${+life.toFixed(1)} years`, v: dep, rates: ["GPU_SERVER", "GPU_VOL", "GPU_NET", "GPU_SUPPORT", "GPU_LIFE"] },
+      { b: "materials", label: `Return on that capital at ${pctTxt(wacc, 1)}`, v: ret, rates: ["GPU_WACC"] },
+      { b: "processing", label: `Electricity, ${r.GPU_KW} kW per server at ${pctTxt(r.GPU_LOAD)} load and PUE ${r.GPU_PUE}`, v: energy, rates: ["GPU_KW", "GPU_LOAD", "GPU_PUE", "GPU_KWH"] },
+      { b: "overhead", label: "Colocation space and cooling", v: colo, rates: ["GPU_COLO"] },
+      { b: "labor", label: "Infrastructure engineers", v: ops, rates: ["GPU_OPS_FTE", "GPU_FTE_COST"] },
+      { b: "yield", label: `Idle capacity, ${pctTxt(billed)} of hours billed`, v: idle, rates: ["GPU_BILLED"] },
+      { b: "margin", label: `Provider margin, ${pctTxt(m, 1)} of price`, v: price - cost, rates: ["GPU_MARGIN"] }
+    ];
+    return {
+      perUnit: price, qty, addons: addonsMonthly * months, addonsMonthly, lines,
+      facts: [["Servers", String(Math.ceil(gpus / 8))], ["GPU-hours", qty.toLocaleString()], ["Capital per server", "$" + Math.round(capex).toLocaleString()]],
+      notes: [
+        "Idle capacity plays the role yield loss plays for the circuit board: the provider spreads the cost of unbilled hours over the hours it does bill.",
+        addonsMonthly > 0 ? `Storage and egress are added at AWS list prices ($0.08 per GB-month and $0.09 per GB) on both sides of the comparison.` : "No storage or egress entered."
+      ]
+    };
+  },
+  listSide(inp, r, applyTerm) {
+    return CLOUD_LIST.map(o => ({ ...o, eff: o.ondemand && applyTerm ? o.rate * (1 - r.GPU_TERM) : o.rate }));
+  },
+  benchmark: { low: 2.16, high: 2.95, kind: "Published price", label: "Market on-demand average of $3.93, less the 25 to 45% typical for 3 to 12 month reserved terms", src: ["mercatus_cost", "gpuperhour"] },
+  test: {
+    id: "cloud", chip: "64 H100 GPUs for a year",
+    description: "A one-year contract for 64 NVIDIA H100 GPUs (eight 8-GPU nodes) running 24/7, with 50 TB of persistent storage and about 10 TB of data egress a month.",
+    inputs: { gpus: 64, term_months: 12, hours_per_month: 730, storage_tb: 50, egress_tb_month: 10 },
+    assumed: {}
+  }
+};
+
+// ---------- AI-drafted (no template) ----------
+const OTHER = {
+  id: "other", name: "Custom item", unit: "unit", unitPlural: "units", qtyKey: "quantity", inputs: [], rates: [],
+  compute(inp, r, lines) {
+    const qty = Math.max(1e-9, +inp.quantity || 1);
+    let amount = 0;
+    const out = [];
+    const amt = lines.filter(l => l.kind !== "percent");
+    amt.forEach(l => { const v = (+l.qty || 0) * (r[l.rid] ?? +l.rate ?? 0); amount += v; out.push({ b: l.bucket, label: l.label, v: v / qty, rates: [l.rid] }); });
+    let running = amount;
+    const order = ["waste", "yield", "overhead", "materials", "labor", "processing"];
+    const pcts = lines.filter(l => l.kind === "percent" && l.bucket !== "margin").sort((a, b) => order.indexOf(a.bucket) - order.indexOf(b.bucket));
+    pcts.forEach(l => {
+      const p = clamp((r[l.rid] ?? +l.rate) / 100, 0, 0.95);
+      const v = l.bucket === "yield" ? running * (p / (1 - p)) : running * p;
+      running += v; out.push({ b: l.bucket, label: l.label, v: v / qty, rates: [l.rid] });
+    });
+    lines.filter(l => l.kind === "percent" && l.bucket === "margin").forEach(l => {
+      const p = clamp((r[l.rid] ?? +l.rate) / 100, 0, 0.9);
+      const v = running / (1 - p) - running;
+      running += v; out.push({ b: "margin", label: l.label, v: v / qty, rates: [l.rid] });
+    });
+    return { perUnit: running / qty, qty, lines: out, facts: [["Quantity", `${(+inp.quantity).toLocaleString()} ${inp.unit || "units"}`]], notes: ["Every rate here is Claude's placeholder until you replace it or find a public source. Treat the result as a structure to fill in, not a number to negotiate with."] };
+  }
+};
+
+
+// ---------- Wedding photographer (added Dec 7) ----------
+const WEDDING = {
+  id: "wedding", name: "Wedding photographer", unit: "wedding", unitPlural: "weddings", qtyKey: null,
+  bucketLabels: { materials: "Album and products", labor: "Photographer time", processing: "Second shooter", overhead: "Business costs", waste: "Waste", yield: "Yield loss", margin: "Business margin" },
+  inputs: [
+    { key: "coverage_hours", label: "Hours of coverage", unit: "on the wedding day", type: "number", min: 1, max: 16, step: 0.5, def: 8 },
+    { key: "second_hours", label: "Second shooter hours", unit: "0 if none", type: "number", min: 0, max: 16, step: 0.5, def: 0 },
+    { key: "album", label: "Printed album", type: "select", options: ["No", "Yes"], def: "No" }
+  ],
+  rates: [
+    { id: "WED_WAGE", group: "Labor", label: "Photographer labor value", unit: "$ per hour", low: 21.47, mid: 26.64, high: 44.14, fmt: "money", tag: "sourced", src: ["bls_photo"], note: "BLS May 2025 median, mean and 90th percentile for employed photographers. It leaves out the self-employed, which is most wedding photographers, so it probably undervalues an established pro." },
+    { id: "WED_POST", group: "Labor", label: "Behind-the-scenes work", unit: "hours per hour of coverage (editing, planning, delivery)", low: 2, mid: 2.5, high: 3, fmt: "num", tag: "sourced", src: ["keh"] },
+    { id: "WED_TRAVEL", group: "Labor", label: "Travel, setup and backup", unit: "hours per wedding", low: 2, mid: 5, high: 8, fmt: "num", tag: "derived", src: ["wildcoast"], note: "High end is one photographer's 8-hour travel average; the low end for a local wedding is an estimate." },
+    { id: "WED_SE", group: "Labor", label: "Self-employment tax", unit: "% on top of labor", low: 0.153, mid: 0.153, high: 0.153, fmt: "pct", tag: "sourced", src: ["hendra"] },
+    { id: "WED_BIZ", group: "Business", label: "Business costs per wedding (gear, insurance, software, marketing)", unit: "$ per wedding", low: 635, mid: 718, high: 800, fmt: "money", tag: "sourced", src: ["chipman", "hendra"], note: "About \u00a3500 per wedding in one breakdown (roughly $635) and about $800 in another." },
+    { id: "WED_2ND", group: "Business", label: "Second shooter rate", unit: "$ per hour", low: 50, mid: 75, high: 100, fmt: "money", tag: "sourced", src: ["keh"] },
+    { id: "WED_ALBUM", group: "Business", label: "Album, wholesale", unit: "$ per album", low: 200, mid: 400, high: 600, fmt: "money", tag: "sourced", src: ["keh"] },
+    { id: "WED_MARGIN", group: "Margin", label: "Business margin", unit: "% of price", low: 0.10, mid: 0.18, high: 0.26, fmt: "pct", tag: "estimate", src: [], note: "Mostly unsourced: one weak source puts full-time photographers' net margin at 18 to 26%, and the 10% low end is an estimate." }
+  ],
+  compute(inp, r) {
+    const cov = clamp(+inp.coverage_hours || 1, 0.5, 24);
+    const hrs = cov + cov * r.WED_POST + r.WED_TRAVEL;
+    const labor = hrs * r.WED_WAGE * (1 + r.WED_SE);
+    const second = Math.max(0, +inp.second_hours || 0) * r.WED_2ND;
+    const album = inp.album === "Yes" ? r.WED_ALBUM : 0;
+    const biz = r.WED_BIZ;
+    const cost = labor + second + album + biz;
+    const m = clamp(r.WED_MARGIN, 0, 0.9), price = cost / (1 - m);
+    const lines = [
+      { b: "labor", label: `Photographer time, ${hrs.toFixed(1)} hours`, v: labor, rates: ["WED_WAGE", "WED_POST", "WED_TRAVEL", "WED_SE"] },
+      { b: "overhead", label: "Business costs: gear wear, insurance, software, marketing", v: biz, rates: ["WED_BIZ"] }
+    ];
+    if (second) lines.push({ b: "processing", label: `Second shooter, ${inp.second_hours} hours`, v: second, rates: ["WED_2ND"] });
+    if (album) lines.push({ b: "materials", label: "Printed album, wholesale", v: album, rates: ["WED_ALBUM"] });
+    lines.push({ b: "margin", label: `Business margin, ${pctTxt(m, 1)} of price`, v: price - cost, rates: ["WED_MARGIN"] });
+    return { perUnit: price, qty: 1, lines, facts: [["Coverage", cov + " h"], ["Behind the scenes", (cov * r.WED_POST).toFixed(1) + " h"], ["Travel and setup", r.WED_TRAVEL + " h"], ["Total hours", hrs.toFixed(1)]],
+      notes: ["A wedding is mostly labor: the shooting day is a fraction of the hours, which is why per-hour comparisons against the coverage alone mislead."] };
+  },
+  benchmark: { low: 2500, high: 4000, kind: "Published price", label: "Going rate for a full wedding day built on The Knot's 2026 quartiles; The Knot's average is $3,000. Locked Dec 7 before this template was written", src: ["haiku", "theknot"] },
+  test: { id: "wedding", chip: "Wedding photographer, 8 hours", heldOut: true,
+    description: "A wedding photographer for an 8-hour wedding day, one photographer, edited digital gallery, no album and no second shooter.",
+    inputs: { coverage_hours: 8, second_hours: 0, album: "No" }, assumed: {} }
+};
+
+// ---------- SaaS seats (added Dec 7) ----------
+const SAAS = {
+  id: "saas", name: "SaaS seats", unit: "seat-month", unitPlural: "seat-months", qtyKey: null,
+  bucketLabels: { materials: "Cost to serve", labor: "R&D", processing: "Sales and marketing", overhead: "G&A and other", waste: "Waste", yield: "Yield loss", margin: "Operating margin" },
+  inputs: [
+    { key: "seats", label: "Seats", unit: "users", type: "number", min: 1, max: 100000, step: 1, def: 50 },
+    { key: "term_months", label: "Contract term", unit: "months", type: "number", min: 1, max: 60, step: 1, def: 12 },
+    { key: "list_price", label: "List price", unit: "$ per seat per month, from the vendor's pricing page", type: "number", min: 0, max: 10000, step: 0.01, def: 15 }
+  ],
+  rates: [
+    { id: "SAAS_DISC", group: "Negotiation", label: "Expected discount off list", unit: "% off list for this deal size", low: 0.0, mid: 0.10, high: 0.20, fmt: "pct", tag: "sourced", src: ["vendr_market", "vendr_slack"], noWiden: true, note: "Small teams often pay close to list; most buyers negotiate 10 to 20% below benchmark. Same deal database as the test item's known price, so the test isn't independent." },
+    { id: "SAAS_COGS", group: "Vendor cost structure", label: "Cost to serve (hosting and support)", unit: "% of price", low: 0.223, mid: 0.223, high: 0.223, fmt: "pct", tag: "sourced", src: ["crm_gm"] },
+    { id: "SAAS_SM", group: "Vendor cost structure", label: "Sales and marketing", unit: "% of price", low: 0.345, mid: 0.345, high: 0.345, fmt: "pct", tag: "sourced", src: ["crm_fy26"] },
+    { id: "SAAS_RD", group: "Vendor cost structure", label: "Research and development", unit: "% of price", low: 0.144, mid: 0.144, high: 0.144, fmt: "pct", tag: "sourced", src: ["crm_fy26"] },
+    { id: "SAAS_OPM", group: "Vendor cost structure", label: "Operating margin", unit: "% of price", low: 0.201, mid: 0.201, high: 0.201, fmt: "pct", tag: "sourced", src: ["crm_fy26"] }
+  ],
+  compute(inp, r) {
+    const seats = Math.max(1, Math.round(+inp.seats || 1)), months = Math.max(1, +inp.term_months || 1);
+    const list = Math.max(0, +inp.list_price || 0);
+    const price = list * (1 - clamp(r.SAAS_DISC, 0, 0.9));
+    const ga = Math.max(0, 1 - r.SAAS_COGS - r.SAAS_SM - r.SAAS_RD - r.SAAS_OPM);
+    const lines = [
+      { b: "materials", label: `Cost to serve, ${pctTxt(r.SAAS_COGS, 1)} of price`, v: price * r.SAAS_COGS, rates: ["SAAS_COGS"] },
+      { b: "labor", label: `Research and development, ${pctTxt(r.SAAS_RD, 1)}`, v: price * r.SAAS_RD, rates: ["SAAS_RD"] },
+      { b: "processing", label: `Sales and marketing, ${pctTxt(r.SAAS_SM, 1)}`, v: price * r.SAAS_SM, rates: ["SAAS_SM"] },
+      { b: "overhead", label: `G&A and other, ${pctTxt(ga, 1)} (the remainder)`, v: price * ga, rates: [] },
+      { b: "margin", label: `Vendor operating margin, ${pctTxt(r.SAAS_OPM, 1)}`, v: price * r.SAAS_OPM, rates: ["SAAS_OPM", "SAAS_DISC"] }
+    ];
+    return { perUnit: price, qty: seats * months, lines,
+      facts: [["List price", "$" + list.toFixed(2)], ["Seat-months", (seats * months).toLocaleString()], ["Vendor cost to serve", "$" + (price * r.SAAS_COGS).toFixed(2) + "/seat-month"]],
+      notes: ["Software breaks the cost-plus idea: less than a quarter of the price pays for serving your seat, and the rest funds R&D, sales and margin. So this template estimates a fair negotiated price from public discount data and shows the vendor's cost structure behind it. Real deal data is what tools like Vertice sell."] };
+  },
+  benchmark: { low: 13.50, high: 14.25, kind: "Published price", label: "What buyers actually paid for Slack Business+ (Vendr, 535 verified purchases). Locked Dec 7 before this template was written", src: ["vendr_slack"] },
+  test: { id: "saas", chip: "50 Slack Business+ seats, 1 year", heldOut: true,
+    description: "50 seats of Slack Business+ for 12 months on annual billing. List price is $15 per user per month.",
+    inputs: { seats: 50, term_months: 12, list_price: 15 }, assumed: {} }
+};
+
+const TEMPLATES = { pcb: PCB, catering: CATERING, cloud: CLOUD, wedding: WEDDING, saas: SAAS, other: OTHER };
+const TEST_IDS = ["pcb", "catering", "cloud", "wedding", "saas"];
+// Results from the Nov 2 (mid-quarter) version, shown in the test bench for comparison.
+const MIDQ = { pcb: { est: 864, p10: 726, p90: 1033 }, catering: { est: 27.84, p10: 24.92, p90: 31.66 }, cloud: { est: 3.12, p10: 2.68, p90: 3.71 } };
+
+// ---------- Rate state, simulation, sensitivity ----------
+// Weak evidence gets a wider range: Estimate rates at least +/-50% around the midpoint, Derived at least +/-35%.
+const MIN_SPREAD = { estimate: 0.50, derived: 0.35 };
+function baseRange(rate, inputs) {
+  const b = rate.dyn ? rate.dyn(inputs) : { low: rate.low, mid: rate.mid, high: rate.high };
+  const k = MIN_SPREAD[rate.tag];
+  if (!k || !(b.mid > 0) || rate.noWiden) return b;
+  return { low: Math.min(b.low, b.mid * (1 - k)), mid: b.mid, high: Math.max(b.high, b.mid * (1 + k)), widened: (b.mid * (1 - k) < b.low) || (b.mid * (1 + k) > b.high) };
+}
+function effRange(rate, st, inputs) {
+  const v = st.value;
+  if (st.edited) return { low: v * 0.95, mode: v, high: v * 1.05 };
+  const b = st.range || baseRange(rate, inputs);
+  return { low: Math.min(b.low, v), mode: v, high: Math.max(b.high, v) };
+}
+function rateValues(state) { const o = {}; for (const k in state) o[k] = state[k].value; return o; }
+function evaluate(tpl, inputs, vals, extra) {
+  const res = tpl.compute(inputs, vals, extra);
+  if (!res || res.error) return res;
+  for (const ln of res.lines) if (!isFinite(ln.v)) ln.v = 0;
+  return res;
+}
+function mulberry32(a) { return function () { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function tri(u, a, m, b) { if (!(b > a)) return m; const c = (m - a) / (b - a); return u < c ? a + Math.sqrt(u * (b - a) * (m - a)) : b - Math.sqrt((1 - u) * (b - a) * (b - m)); }
+function rateDefsFor(tpl, extraRates) { return (extraRates || []).concat(tpl.rates); }
+
+function simulate(tpl, inputs, state, defs, extra, n = 2000) {
+  const rnd = mulberry32(20261102);
+  const ids = defs.filter(d => !d.listOnly).map(d => d.id).filter(id => state[id]);
+  const ranges = ids.map(id => effRange(defs.find(d => d.id === id), state[id], inputs));
+  const base = rateValues(state);
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const vals = { ...base };
+    for (let j = 0; j < ids.length; j++) { const g = ranges[j]; vals[ids[j]] = tri(rnd(), g.low, g.mode, g.high); }
+    const res = tpl.compute(inputs, vals, extra);
+    if (res && isFinite(res.perUnit)) out.push(res.perUnit);
+  }
+  out.sort((a, b) => a - b);
+  const q = p => out.length ? out[Math.min(out.length - 1, Math.floor(p * out.length))] : NaN;
+  return { p10: q(0.10), p50: q(0.50), p90: q(0.90), n: out.length };
+}
+
+function sensitivity(tpl, inputs, state, defs, extra, top = 8) {
+  const base = rateValues(state);
+  const est = tpl.compute(inputs, base, extra).perUnit;
+  const rows = [];
+  for (const d of defs) {
+    if (d.listOnly || !state[d.id]) continue;
+    const g = effRange(d, state[d.id], inputs);
+    if (!(g.high > g.low)) continue;
+    const lo = tpl.compute(inputs, { ...base, [d.id]: g.low }, extra).perUnit;
+    const hi = tpl.compute(inputs, { ...base, [d.id]: g.high }, extra).perUnit;
+    const swing = Math.abs(hi - lo);
+    if (swing < Math.abs(est) * 1e-4) continue;
+    rows.push({ id: d.id, label: d.label, tag: state[d.id].edited ? "user" : d.tag, atLow: lo, atHigh: hi, swing });
+  }
+  rows.sort((a, b) => b.swing - a.swing);
+  return { est, rows: rows.slice(0, top) };
+}
+// ==ENGINE END==
+
+// ==UI START==
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const TAG_TEXT = { sourced: "Sourced", derived: "Derived", estimate: "Estimate", user: "Your number", ai: "Claude's placeholder", web: "Web source" };
+const LOG_KEY = "shouldcost-accuracy-log-v1";
+const MODEL = "claude-sonnet-4-6";
+
+const S = {
+  tplId: null, inputs: {}, assumed: {}, confirm: [], rateState: {}, otherLines: [],
+  itemName: "", testId: null, source: null, lastAI: null, last: null,
+  tol: 0.10, termDisc: true, log: [], explainSeq: 0
+};
+
+const JULIUS_ROW = { fixed: true, date: "Week 1", item: "26-layer HDI board", method: "Julius AI spreadsheet (baseline)", estimate: 329, p10: null, p90: null, low: 450, high: 550, unit: "board", note: "Unsourced placeholder rates; HDI priced as one extra lamination cycle" };
+
+// ---------- formatting ----------
+function money(v, d) {
+  if (!isFinite(v)) return "n/a";
+  const a = Math.abs(v);
+  if (d === undefined) d = a >= 100 ? 0 : a >= 1 ? 2 : a >= 0.01 ? 3 : 4;
+  return (v < 0 ? "-" : "") + "$" + a.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+}
+function moneyBig(v) {
+  if (!isFinite(v)) return "n/a";
+  if (Math.abs(v) >= 1e6) return "$" + (v / 1e6).toFixed(2) + "M";
+  return money(v, Math.abs(v) >= 100 ? 0 : 2);
+}
+function pct(f, d = 0) { return (f * 100).toFixed(d) + "%"; }
+function signedPct(f) { return (f >= 0 ? "+" : "") + (f * 100).toFixed(1) + "%"; }
+function fmtRate(def, v) {
+  switch (def.fmt) {
+    case "pct": return +(v * 100).toFixed(2) + "%";
+    case "mult": return +v.toFixed(2) + "x";
+    case "money": return money(v);
+    case "money3": return "$" + v.toFixed(3);
+    case "money4": return "$" + v.toFixed(4);
+    default: return String(+(+v).toFixed(3));
+  }
+}
+function toField(def, v) { return def.fmt === "pct" ? +(v * 100).toFixed(4) : +(+v).toFixed(6); }
+function fromField(def, s) { const n = parseFloat(s); if (!isFinite(n)) return null; return def.fmt === "pct" ? n / 100 : n; }
+function srcLinks(ids) {
+  return (ids || []).filter(id => SOURCES[id]).map(id => `<a href="${esc(SOURCES[id].url)}" target="_blank" rel="noopener">${esc(SOURCES[id].pub)}</a>`).join(", ");
+}
+function bucketLabel(b) { const t = TEMPLATES[S.tplId]; return (t && t.bucketLabels && t.bucketLabels[b]) || BUCKET_LABELS[b]; }
+function unitName() { const t = TEMPLATES[S.tplId]; return S.tplId === "other" ? (S.inputs.unit || "unit") : t.unit; }
+
+function setStatus(msg, isErr) { const el = $("#status"); el.textContent = msg || ""; el.classList.toggle("err", !!isErr); }
+function setBusy(b) { $("#run").disabled = b; $("#run").textContent = b ? "Working" : "Estimate it"; }
+
+// ---------- Claude ----------
+const LOCAL_FILE = location.protocol === "file:";
+const HOSTED = /^https?:$/.test(location.protocol);
+let BACKEND_OK = null; // null = not checked yet
+function apiKey() { if (HOSTED) return ""; const el = $("#apiKey"); return el ? el.value.trim() : ""; }
+async function checkBackend() {
+  try { const r = await fetch("/api/claude", { method: "GET" }); const j = await r.json(); BACKEND_OK = !!(r.ok && j.configured); }
+  catch (e) { BACKEND_OK = false; }
+  updateMode(); return BACKEND_OK;
+}
+async function callClaude(prompt, opts = {}) {
+  if (HOSTED) {
+    let res;
+    try {
+      res = await fetch("/api/claude", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt, webSearch: !!opts.webSearch }) });
+    } catch (e) { throw new Error("the request didn't reach the server; check your internet connection"); }
+    let j = {};
+    try { j = await res.json(); } catch (e) { /* no JSON body */ }
+    if (!res.ok) throw new Error("the server returned HTTP " + res.status + (j.error ? ", " + j.error : ""));
+    if (!j.text || !String(j.text).trim()) throw new Error("Claude's reply had no text");
+    return j.text;
+  }
+  const key = apiKey();
+  if (!key && LOCAL_FILE) {
+    const err = new Error("this copy is open from your computer, so it needs your API key");
+    err.code = "NOKEY"; throw err;
+  }
+  const headers = { "Content-Type": "application/json" };
+  if (key) Object.assign(headers, { "x-api-key": key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" });
+  const body = { model: key ? $("#apiModel").value : MODEL, max_tokens: key ? 1500 : 1000, messages: [{ role: "user", content: prompt }] };
+  if (opts.webSearch) body.tools = [{ type: "web_search_20250305", name: "web_search" }];
+  let res;
+  try {
+    res = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", headers, body: JSON.stringify(body) });
+  } catch (e) {
+    throw new Error(key ? "the request didn't reach Anthropic; check your internet connection" : (e.message || "network error"));
+  }
+  if (!res.ok) {
+    let detail = "";
+    try { const j = await res.json(); detail = (j.error && j.error.message) || ""; } catch (e) { /* no JSON body */ }
+    if (res.status === 401) detail = "the API key was rejected; check it in console.anthropic.com";
+    throw new Error("Claude returned HTTP " + res.status + (detail ? ", " + detail : ""));
+  }
+  const data = await res.json();
+  if (key) { const ks = $("#keyStatus"); ks.textContent = "Connected to Claude with your key."; ks.className = "sub ok"; }
+  const text = (data.content || []).filter(b => b.type === "text").map(b => b.text).join("");
+  if (!text.trim()) throw new Error("Claude's reply had no text");
+  return text;
+}
+function parseJSONLoose(text) {
+  const t = text.replace(/```json|```/g, "").trim();
+  const a = t.indexOf("{"), b = t.lastIndexOf("}");
+  if (a < 0 || b <= a) throw new Error("no JSON object in the reply");
+  const body = t.slice(a, b + 1);
+  try { return JSON.parse(body); }
+  catch (e) {
+    // Light repairs for common slips: trailing commas and curly quotes used as delimiters.
+    const fixed = body.replace(/,\s*([}\]])/g, "$1").replace(/[\u201C\u201D]/g, '"');
+    try { return JSON.parse(fixed); } catch (e2) { throw e; }
+  }
+}
+// Ask Claude for JSON; if the reply doesn't parse, show Claude the error and ask once more.
+async function askJSON(prompt, opts) {
+  const first = await callClaude(prompt, opts);
+  try { return { json: parseJSONLoose(first), raw: first }; }
+  catch (e1) {
+    console.warn("First reply wasn't valid JSON:", e1.message, first);
+    const retry = prompt + "\n\nYour previous reply could not be parsed as JSON (" + e1.message + "). Here it is:\n" + first +
+      "\n\nReturn the same content as ONE valid JSON object and nothing else. Inside string values, do not use double-quote characters; write inches as in and use single quotes if you need quotation marks.";
+    const second = await callClaude(retry, opts);
+    try { return { json: parseJSONLoose(second), raw: second }; }
+    catch (e2) {
+      console.warn("Second reply wasn't valid JSON either:", e2.message, second);
+      const err = new Error("Claude replied, but its reply wasn't valid JSON even after a retry (" + e2.message + ")");
+      err.code = "BADJSON"; err.raw = second; throw err;
+    }
+  }
+}
+
+function draftPrompt(desc) {
+  return `You are the cost-driver step inside a should-cost calculator for procurement analysts. Code does all the arithmetic. Your job is to turn a buyer's description into structured inputs.
+
+Return ONLY one JSON object. No prose and no markdown fences.
+
+Pick "category":
+- "pcb": bare printed circuit board fabrication (no assembly or components)
+- "catering": catered food for an event or office
+- "cloud": a contract for cloud GPU compute (H100 class)
+- "wedding": a wedding photographer
+- "saas": seats or licenses for a software subscription
+- "other": anything else
+
+"inputs" keys by category:
+- pcb: width_mm, length_mm, layers, construction ("Standard" | "Backdrill" | "HDI"), buildup_per_side (HDI build-up layers per side, 0 if not HDI), lowloss_layers (layers on Megtron 6 class laminate), base_material ("Standard FR-4" | "High-Tg FR-4"), holes_per_board, backdrill_holes, quantity, panel ("18 x 24 in" | "21 x 24 in"), region ("US" | "Asia")
+- catering: guests, service_style ("Drop-off buffet" | "Boxed lunch" | "Staffed buffet"), servers, service_hours
+- cloud: gpus, term_months, hours_per_month (730 means 24/7), storage_tb, egress_tb_month
+- wedding: coverage_hours, second_hours (0 if no second shooter), album ("No" | "Yes")
+- saas: seats, term_months, list_price (USD per seat per month from the vendor's public pricing; if not stated, use the list price you know and list it under assumptions)
+- other: omit "inputs". Give "unit" (what one unit is), "quantity", and "lines" with 4 to 9 cost lines. Each line is {"bucket": "materials" | "labor" | "processing" | "overhead" | "waste" | "yield" | "margin", "label": short text, "kind": "amount" | "percent", "qty": number or null, "qty_unit": text, "rate": number, "rate_unit": text, "why": under 20 words naming where a buyer could find a real rate}. An "amount" line costs qty times rate in USD for the whole order. A "percent" line uses rate as a percent (12 means 12%) with qty null; use these for waste, yield loss and margin.
+
+Always include:
+- "item_name": under 8 words
+- "assumptions": every input you inferred rather than read from the description, as {"field": input key, "value": value, "why": under 20 words}. At most 6.
+- "confirm": up to 2 short questions whose answers would change the estimate most.
+
+Rules: the reply must be valid JSON, so never put a double-quote character inside a string value (write inches as in). Use the description's numbers exactly. When something isn't stated, choose a typical value and list it under "assumptions". Never invent a supplier quote. Keep placeholder rates conservative.
+
+Description: """${desc}"""`;
+}
+
+function explainPrompt(payload) {
+  return `You are explaining a should-cost estimate to a procurement or finance analyst who has to decide whether to push back on a supplier quote.
+
+Use only the numbers in the JSON below. Do not introduce any new number, rate or source. Rates in "rates" are stated in their own units, such as per kg or per hour, and are not costs per unit. Whenever you give a dollar amount per unit, take it only from "lines", "buckets", "estimate_per_unit", "range_80pct" or "top_drivers". Write exactly three short paragraphs of plain prose: no headings, no bullet points, no markdown, no em dashes. Stay under 170 words in total.
+Paragraph 1: the two or three drivers that move the estimate most (see "top_drivers") and why they matter for this item.
+Paragraph 2: where there may be room to negotiate. If "quote" is present, say what the gap means.
+Paragraph 3: which assumption to verify first. Prefer rates tagged Estimate, Derived or Claude's placeholder, and inputs listed in "assumed_inputs".
+
+JSON:
+${JSON.stringify(payload)}`;
+}
+
+function sourcesPrompt() {
+  const lines = S.otherLines.map((l, i) => ({ index: i, label: l.label, kind: l.kind, current_rate: l.rate, rate_unit: l.rate_unit }));
+  return `Item: ${S.itemName} (${S.inputs.quantity} ${S.inputs.unit}).
+For each cost line below, search the web for a public price or rate that could replace the placeholder. Return ONLY one JSON object, no prose: {"lines": [{"index": number, "rate": number, "rate_unit": text, "source_title": text, "source_url": text, "note": "under 15 words"}]}. Include only lines where you found a specific public number, converted to the line's rate_unit. Skip the rest.
+
+Lines: ${JSON.stringify(lines)}`;
+}
+
+// ---------- state setup ----------
+function coerce(f, v) {
+  if (v === undefined || v === null || v === "") return undefined;
+  if (f.type === "number") { const n = parseFloat(v); if (!isFinite(n)) return undefined; return clamp(n, f.min ?? -Infinity, f.max ?? Infinity); }
+  if (f.type === "select") {
+    if (f.options.includes(v)) return v;
+    const m = f.options.find(o => o.toLowerCase() === String(v).toLowerCase());
+    return m;
+  }
+  return v;
+}
+function initRates() {
+  S.rateState = {};
+  if (S.tplId === "other") {
+    S.otherLines.forEach(l => {
+      const v = +l.rate || 0, w = l.tag === "web" ? 0.15 : 0.30;
+      S.rateState[l.rid] = { value: v, edited: false, range: { low: v * (1 - w), mid: v, high: v * (1 + w) } };
+    });
+    return;
+  }
+  for (const d of TEMPLATES[S.tplId].rates) {
+    const b = baseRange(d, S.inputs);
+    S.rateState[d.id] = { value: b.mid, edited: false, range: d.dyn ? b : null };
+  }
+}
+function otherDefs() {
+  return S.otherLines.map(l => ({ id: l.rid, label: l.label, tag: l.tag, fmt: l.kind === "percent" ? "num" : "money" }));
+}
+function currentDefs() { return S.tplId === "other" ? otherDefs() : TEMPLATES[S.tplId].rates; }
+
+function applyDraft(json, desc) {
+  const cat = ["pcb", "catering", "cloud", "wedding", "saas", "other"].includes(json.category) ? json.category : "other";
+  S.tplId = cat; S.source = "ai";
+  S.itemName = String(json.item_name || desc.slice(0, 60));
+  S.assumed = {}; S.confirm = Array.isArray(json.confirm) ? json.confirm.slice(0, 2).map(String) : [];
+  if (S.testId && S.testId !== cat) S.testId = null;
+  if (cat !== "other") {
+    const tpl = TEMPLATES[cat], inp = {}, src = json.inputs || {};
+    for (const f of tpl.inputs) {
+      let v = coerce(f, src[f.key]);
+      if (v === undefined) { v = f.def; S.assumed[f.key] = "Claude didn't return this, so the template default is used."; }
+      inp[f.key] = v;
+    }
+    if (cat === "pcb" && inp.construction !== "HDI") inp.buildup_per_side = 0;
+    (Array.isArray(json.assumptions) ? json.assumptions : []).forEach(a => {
+      if (a && tpl.inputs.some(f => f.key === a.field)) S.assumed[a.field] = String(a.why || "Claude inferred this.");
+    });
+    S.inputs = inp; S.otherLines = [];
+  } else {
+    S.inputs = { unit: String(json.unit || "unit"), quantity: Math.max(1, parseFloat(json.quantity) || 1) };
+    S.otherLines = (Array.isArray(json.lines) ? json.lines : []).slice(0, 12).map((l, i) => {
+      const kind = l.kind === "percent" ? "percent" : "amount";
+      return {
+        rid: "L" + i, bucket: BUCKETS.includes(l.bucket) ? l.bucket : "overhead", label: String(l.label || "Line " + (i + 1)),
+        kind, qty: kind === "percent" ? null : (isFinite(parseFloat(l.qty)) ? parseFloat(l.qty) : 1),
+        qty_unit: String(l.qty_unit || ""), rate: isFinite(parseFloat(l.rate)) ? parseFloat(l.rate) : 0,
+        rate_unit: String(l.rate_unit || (kind === "percent" ? "%" : "$")), why: String(l.why || ""), tag: "ai", src: null
+      };
+    });
+    if (!S.otherLines.length) throw new Error("Claude returned no cost lines");
+    const listed = (Array.isArray(json.assumptions) ? json.assumptions : []).filter(a => a && (a.field === "quantity" || a.field === "unit"));
+    listed.forEach(a => { S.assumed[a.field] = String(a.why || "Claude inferred this."); });
+    if (!/\d/.test(desc) && !S.assumed.quantity) S.assumed.quantity = "Your description has no quantity, so Claude picked one. Fixed costs like staff and space are spread over it, so set your real order size.";
+  }
+  initRates();
+}
+
+function loadTemplate(id, fromFallback) {
+  const tpl = TEMPLATES[id];
+  S.tplId = id; S.source = "template"; S.confirm = []; S.otherLines = []; S.lastAI = null;
+  if (S.testId === id) {
+    S.inputs = { ...tpl.test.inputs };
+    S.assumed = { ...tpl.test.assumed };
+    S.itemName = tpl.test.chip + " (template specs)";
+  } else {
+    S.inputs = Object.fromEntries(tpl.inputs.map(f => [f.key, f.def]));
+    S.assumed = {};
+    S.itemName = tpl.name + " (template defaults)";
+  }
+  initRates();
+  $("#rawOut").textContent = fromFallback ? "Claude couldn't be reached, so these specs come from the template." : "Loaded from the template without Claude.";
+  afterLoad();
+  showExplainPlaceholder("This estimate was built without Claude, so there's no explanation yet. Choose Refresh the explanation to ask Claude.");
+}
+
+function clearResult() {
+  S.tplId = null; S.last = null; S.lastAI = null;
+  $("#result").classList.add("hidden"); $("#empty").classList.remove("hidden");
+  $("#specBlock").classList.add("hidden"); $("#rateBlock").classList.add("hidden");
+  $("#rawOut").textContent = "Nothing yet.";
+}
+function keyHint(e) {
+  if (e && e.code === "NOKEY") { $("#keyBox").open = true; $("#apiKey").focus(); return " Add your API key under \"Use your own Anthropic API key\" and try again."; }
+  return "";
+}
+
+function afterLoad() {
+  $("#empty").classList.add("hidden");
+  $("#result").classList.remove("hidden");
+  $("#specBlock").classList.remove("hidden");
+  $("#rateBlock").classList.remove("hidden");
+  $("#findSources").classList.toggle("hidden", S.tplId !== "other");
+  $("#resetRates").classList.toggle("hidden", S.tplId === "other");
+  $("#cmpBlock").classList.toggle("hidden", S.tplId !== "cloud");
+  $("#quoteLabel").textContent = "Quote per " + unitName();
+  $("#quote").value = "";
+  const tpl = TEMPLATES[S.tplId];
+  if (S.testId === S.tplId && tpl.benchmark) { $("#knownLo").value = tpl.benchmark.low; $("#knownHi").value = tpl.benchmark.high; }
+  else { $("#knownLo").value = ""; $("#knownHi").value = ""; }
+  renderKnownNote();
+  renderSpecs(); renderRates(); renderSources();
+  recompute();
+}
+
+// ---------- rendering: specs and rates ----------
+function renderSpecs() {
+  const box = $("#specs"); box.innerHTML = "";
+  $("#specSub").textContent = S.source === "ai" ? "Read from your description by Claude. Change anything that's wrong." : "From the template. Change anything that's wrong.";
+  const fields = S.tplId === "other"
+    ? [{ key: "unit", label: "What one unit is", type: "text" }, { key: "quantity", label: "Quantity", type: "number", min: 0.0001, step: "any" }]
+    : TEMPLATES[S.tplId].inputs;
+  for (const f of fields) {
+    const row = document.createElement("div");
+    const assumed = S.assumed[f.key];
+    row.className = "field" + (assumed ? " assumed" : "");
+    const id = "in-" + f.key;
+    let ctl;
+    if (f.type === "select") ctl = `<select id="${id}">${f.options.map(o => `<option${o === S.inputs[f.key] ? " selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+    else ctl = `<input id="${id}" type="${f.type === "text" ? "text" : "number"}" ${f.min !== undefined ? `min="${f.min}"` : ""} ${f.max !== undefined ? `max="${f.max}"` : ""} step="${f.step ?? "any"}" value="${esc(S.inputs[f.key])}">`;
+    row.innerHTML = `<div><label for="${id}">${esc(f.label)}</label>${f.unit ? `<div class="unit">${esc(f.unit)}</div>` : ""}</div><div class="ctl">${ctl}</div>` +
+      (assumed ? `<div class="why"><b>${S.source === "ai" ? "Claude assumed this." : "Not in the description."}</b> ${esc(assumed)}</div>` : "");
+    box.appendChild(row);
+    const el = row.querySelector("#" + id);
+    el.addEventListener(f.type === "select" ? "change" : "input", () => {
+      let v = el.value;
+      if (f.type === "number") { v = parseFloat(v); if (!isFinite(v)) return; }
+      S.inputs[f.key] = v;
+      if (S.assumed[f.key]) { delete S.assumed[f.key]; row.classList.remove("assumed"); const w = row.querySelector(".why"); if (w) w.remove(); }
+      if (S.tplId === "pcb" && f.key === "layers" && !S.rateState.PCB_YIELD.edited) {
+        const b = pcbYieldRange(v); S.rateState.PCB_YIELD = { value: b.mid, edited: false, range: b }; renderRates();
+      }
+      if (f.key === "unit") $("#quoteLabel").textContent = "Quote per " + unitName();
+      schedule();
+    });
+  }
+  const c = $("#confirm");
+  c.innerHTML = S.confirm.length ? `<div class="confirm"><p><b>Worth confirming</b></p>${S.confirm.map(q => `<p>${esc(q)}</p>`).join("")}</div>` : "";
+}
+
+function renderRates() {
+  const box = $("#rates"); box.innerHTML = "";
+  if (S.tplId === "other") { renderOtherLines(box); return; }
+  let group = null;
+  for (const d of TEMPLATES[S.tplId].rates) {
+    if (d.id === "PCB_ASIA" && S.inputs.region !== "Asia") continue;
+    if (d.group !== group) { group = d.group; const g = document.createElement("div"); g.className = "rategroup"; g.textContent = group; box.appendChild(g); }
+    const st = S.rateState[d.id], r = st.range || d;
+    const row = document.createElement("div");
+    row.className = "rate" + (st.edited ? " edited" : "");
+    const id = "rate-" + d.id;
+    const tag = st.edited ? "user" : d.tag;
+    const fixed = r.low === r.high;
+    row.innerHTML = `<div class="top"><label for="${id}">${esc(d.label)}</label><span class="tag ${tag}">${TAG_TEXT[tag]}</span></div>
+      <div class="ctl"><input id="${id}" type="number" step="any" value="${toField(d, st.value)}"><span class="unit">${esc(d.unit)}</span></div>
+      <div class="meta">${fixed ? "Fixed value" : `Published range ${fmtRate(d, r.low)} to ${fmtRate(d, r.high)}`}${(() => { const w = baseRange(d, S.inputs); return w.widened && !st.edited ? `. Simulated over ${fmtRate(d, w.low)} to ${fmtRate(d, w.high)} because the evidence is weak` : ""; })()}${d.src && d.src.length ? `. ${srcLinks(d.src)}` : ". No public source found"}${d.note ? `. ${esc(d.note)}` : ""}</div>`;
+    box.appendChild(row);
+    const el = row.querySelector("input");
+    el.addEventListener("input", () => {
+      const v = fromField(d, el.value); if (v === null) return;
+      const mid = (st.range || baseRange(d, S.inputs)).mid;
+      st.value = v; st.edited = Math.abs(v - mid) > Math.abs(mid) * 1e-9;
+      row.classList.toggle("edited", st.edited);
+      const t = row.querySelector(".tag"); const nt = st.edited ? "user" : d.tag; t.className = "tag " + nt; t.textContent = TAG_TEXT[nt];
+      schedule();
+    });
+  }
+}
+
+function renderOtherLines(box) {
+  const intro = document.createElement("p"); intro.className = "sub";
+  intro.innerHTML = "Every rate below is a placeholder Claude drafted. Replace them with real numbers, or ask Claude to search for public sources.";
+  box.appendChild(intro);
+  S.otherLines.forEach(l => {
+    const st = S.rateState[l.rid];
+    const row = document.createElement("div");
+    row.className = "otherline";
+    const tag = st.edited ? "user" : l.tag;
+    const pctLine = l.kind === "percent";
+    row.innerHTML = `<div class="lab"><span><span class="bdot" style="background:var(--b-${l.bucket})"></span>${esc(l.label)}</span><span class="tag ${tag}">${TAG_TEXT[tag]}</span></div>
+      <span class="unit">${pctLine ? "Percent" : esc(l.qty_unit || "quantity")} ${pctLine ? "" : "x rate"}</span>
+      ${pctLine ? `<span></span>` : `<input type="number" step="any" aria-label="Quantity for ${esc(l.label)}" value="${l.qty}" data-k="qty">`}
+      <input type="number" step="any" aria-label="Rate for ${esc(l.label)}" value="${st.value}" data-k="rate" class="${st.edited || l.tag === "web" ? "" : "ph"}">
+      <div class="why">${esc(l.rate_unit)}. ${esc(l.why)}${l.src ? ` Source: <a href="${esc(l.src.url)}" target="_blank" rel="noopener">${esc(l.src.title)}</a>.` : ""}</div>`;
+    box.appendChild(row);
+    row.querySelectorAll("input").forEach(inp => inp.addEventListener("input", () => {
+      const v = parseFloat(inp.value); if (!isFinite(v)) return;
+      if (inp.dataset.k === "qty") l.qty = v;
+      else { st.value = v; st.edited = true; st.range = { low: v * 0.95, mid: v, high: v * 1.05 }; const t = row.querySelector(".tag"); t.className = "tag user"; t.textContent = TAG_TEXT.user; inp.classList.remove("ph"); }
+      schedule();
+    }));
+  });
+  box.querySelectorAll("input.ph").forEach(i => { i.style.background = "var(--assume)"; i.style.borderColor = "var(--assume-line)"; });
+}
+
+// ---------- calculation and result rendering ----------
+let timer = null;
+function schedule() { clearTimeout(timer); timer = setTimeout(recompute, 120); }
+
+function recompute() {
+  if (!S.tplId) return;
+  const tpl = TEMPLATES[S.tplId];
+  const extra = S.tplId === "other" ? S.otherLines : undefined;
+  const vals = rateValues(S.rateState);
+  const res = evaluate(tpl, S.inputs, vals, extra);
+  if (!res || res.error || !isFinite(res.perUnit)) {
+    $("#figure").textContent = "Can't calculate";
+    $("#per").textContent = ""; $("#range").textContent = res && res.error ? res.error : "Check the specs for missing values.";
+    $("#total").textContent = ""; $("#stackbar").innerHTML = ""; $("#bucketList").innerHTML = "";
+    S.last = null; return;
+  }
+  const defs = currentDefs();
+  const sim = simulate(tpl, S.inputs, S.rateState, defs, extra, 2000);
+  const sen = sensitivity(tpl, S.inputs, S.rateState, defs, extra, 8);
+  S.last = { res, sim, sen };
+  renderHero(res, sim); renderBuckets(res); renderEvidence(res); renderLines(res); renderTornado(sen); renderQuote(); renderCompare();
+}
+
+function orderTotal(res, perUnit) { return perUnit * res.qty + (res.addons || 0); }
+
+function renderHero(res, sim) {
+  const u = unitName();
+  $("#itemName").textContent = S.itemName + (S.testId === S.tplId ? ", test item" : "");
+  $("#figure").textContent = money(res.perUnit);
+  $("#per").textContent = "should-cost per " + u;
+  $("#range").innerHTML = `80% of 2,000 simulated draws land between <b>${money(sim.p10)}</b> and <b>${money(sim.p90)}</b> per ${esc(u)}.`;
+  const tot = orderTotal(res, res.perUnit), tot90 = orderTotal(res, sim.p90);
+  let qtyTxt;
+  if (S.tplId === "cloud") qtyTxt = `${res.qty.toLocaleString()} GPU-hours over ${S.inputs.term_months} months`;
+  else if (S.tplId === "other") qtyTxt = `${(+S.inputs.quantity).toLocaleString()} ${esc(S.inputs.unit)}`;
+  else qtyTxt = `${res.qty.toLocaleString()} ${res.qty === 1 ? TEMPLATES[S.tplId].unit : TEMPLATES[S.tplId].unitPlural}`;
+  $("#total").innerHTML = `Whole order, ${qtyTxt}: <span class="num">${moneyBig(tot)}</span>${res.addons ? ` including ${moneyBig(res.addons)} of storage and egress` : ""}. A budget of <span class="num">${moneyBig(tot90)}</span> covers 9 in 10 simulated outcomes.`;
+}
+
+function bucketTotals(res) {
+  const t = {}; BUCKETS.forEach(b => t[b] = 0);
+  res.lines.forEach(l => { t[l.b] = (t[l.b] || 0) + l.v; });
+  return t;
+}
+function renderBuckets(res) {
+  const t = bucketTotals(res), total = res.perUnit;
+  const bar = $("#stackbar"), list = $("#bucketList");
+  bar.innerHTML = ""; list.innerHTML = "";
+  BUCKETS.forEach(b => {
+    const v = t[b]; if (!(v > total * 0.0005)) return;
+    const s = document.createElement("span");
+    s.style.width = (v / total * 100) + "%"; s.style.background = `var(--b-${b})`; s.title = `${bucketLabel(b)}: ${money(v)}`;
+    bar.appendChild(s);
+    const li = document.createElement("li");
+    li.innerHTML = `<span class="sq" style="background:var(--b-${b})"></span><span>${esc(bucketLabel(b))}</span><span class="v">${money(v)}</span><span class="p">${pct(v / total)}</span>`;
+    list.appendChild(li);
+  });
+}
+function renderLines(res) {
+  const u = unitName();
+  $("#facts").innerHTML = (res.facts || []).filter(f => f[1] !== null).map(f => `<span>${esc(f[0])} <b>${esc(f[1])}</b></span>`).join("");
+  const rows = res.lines.map(l => `<tr><td><span class="bdot" style="background:var(--b-${l.b})"></span>${esc(l.label)}</td><td>${esc(bucketLabel(l.b))}</td><td class="n">${money(l.v)}</td><td class="n">${pct(l.v / res.perUnit, 1)}</td></tr>`).join("");
+  $("#lines").innerHTML = `<thead><tr><th>Driver</th><th>Bucket</th><th class="n">Per ${esc(u)}</th><th class="n">Share</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td colspan="2">Should-cost</td><td class="n">${money(res.perUnit)}</td><td class="n">100%</td></tr></tfoot>`;
+  $("#calcNotes").innerHTML = (res.notes || []).map(n => `<p>${esc(n)}</p>`).join("");
+}
+function renderTornado(sen) {
+  const box = $("#torn"); box.innerHTML = "";
+  if (!sen.rows.length) { box.innerHTML = `<p class="notes">No rate has a range yet.</p>`; $("#tornHead").textContent = ""; return; }
+  $("#tornHead").textContent = `Center line is the estimate, ${money(sen.est)}`;
+  const maxDev = Math.max(...sen.rows.map(r => Math.max(Math.abs(r.atLow - sen.est), Math.abs(r.atHigh - sen.est)))) || 1;
+  sen.rows.forEach(r => {
+    const lo = Math.min(r.atLow, r.atHigh), hi = Math.max(r.atLow, r.atHigh);
+    const wl = Math.max(0, (sen.est - lo) / maxDev * 36), wh = Math.max(0, (hi - sen.est) / maxDev * 36);
+    const lab = document.createElement("div"); lab.className = "lab";
+    lab.innerHTML = `${esc(r.label)} <span class="tag ${r.tag}">${TAG_TEXT[r.tag]}</span>`;
+    const bw = document.createElement("div"); bw.className = "barwrap";
+    bw.innerHTML = `<div class="mid"></div><div class="lo" style="width:${wl}%"></div><div class="hi" style="width:${wh}%"></div>
+      <span class="vl" style="right:${50 + wl + 1}%">${money(lo)}</span><span class="vh" style="left:${50 + wh + 1}%">${money(hi)}</span>`;
+    bw.setAttribute("aria-label", `${r.label}: ${money(lo)} to ${money(hi)}`);
+    box.appendChild(lab); box.appendChild(bw);
+  });
+}
+
+// ---------- quote check ----------
+function niceStep(span) { const raw = span / 5; const mag = Math.pow(10, Math.floor(Math.log10(raw))); const n = raw / mag; return (n < 1.5 ? 1 : n < 3 ? 2 : n < 7 ? 5 : 10) * mag; }
+function renderQuote() {
+  if (!S.last) return;
+  const { res, sim } = S.last;
+  const est = res.perUnit, tol = S.tol;
+  const q = parseFloat($("#quote").value);
+  const hasQ = isFinite(q) && q > 0;
+  const vals = [est, sim.p10, sim.p90, est * (1 - tol), est * (1 + tol)];
+  if (hasQ) vals.push(q);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  const pad = (hi - lo) * 0.10 || est * 0.2; lo = Math.max(0, lo - pad); hi = hi + pad;
+  const W = clamp(Math.round($("#scale").clientWidth || 680), 300, 760), H = 104, L = 14, R = 14;
+  const x = v => L + (v - lo) / (hi - lo) * (W - L - R);
+  const step = niceStep((hi - lo) * (W < 480 ? 1.6 : 1));
+  let ticks = "";
+  for (let t = Math.ceil(lo / step) * step; t <= hi + 1e-9; t += step) {
+    ticks += `<line class="tick" x1="${x(t)}" x2="${x(t)}" y1="62" y2="68"/><text x="${x(t)}" y="82" text-anchor="middle">${money(t, step < 1 ? 2 : 0)}</text>`;
+  }
+  let qMark = "", cls = "";
+  if (hasQ) {
+    cls = q > est * (1 + tol) ? "q-up" : q >= est * (1 - tol) ? "q-ok" : "q-low";
+    const qx = x(q), anchor = qx > W - 90 ? "end" : qx < 90 ? "start" : "middle";
+    qMark = `<polygon class="${cls}" points="${qx - 6},96 ${qx + 6},96 ${qx},86"/><line class="${cls}" x1="${qx}" x2="${qx}" y1="40" y2="86" stroke-width="2"/>
+      <text class="k" x="${qx}" y="34" text-anchor="${anchor}">Quote ${money(q)}</text>`;
+  }
+  const ex = x(est), eAnchor = ex > W - 100 ? "end" : ex < 100 ? "start" : "middle";
+  $("#scale").innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Quote compared with the should-cost range">
+    <rect class="band" x="${x(sim.p10)}" y="47" width="${Math.max(1, x(sim.p90) - x(sim.p10))}" height="12"/>
+    <rect class="tol" x="${x(est * (1 - tol))}" y="42" width="${Math.max(0, x(est * (1 + tol)) - x(est * (1 - tol)))}" height="22"/>
+    <line class="axis" x1="${L}" x2="${W - R}" y1="62" y2="62"/>
+    ${ticks}
+    <line class="est" x1="${ex}" x2="${ex}" y1="${hasQ ? 20 : 26}" y2="66"/>
+    <text class="k" x="${ex}" y="${hasQ ? 14 : 20}" text-anchor="${eAnchor}">Should-cost ${money(est)}</text>
+    ${qMark}
+  </svg>`;
+  const u = esc(unitName());
+  const legend = `<span class="target">Shaded bar: the 80% range. Dashed box: your ±${Math.round(tol * 100)}% tolerance around the should-cost.</span>`;
+  if (!hasQ) { $("#verdict").innerHTML = `Enter a supplier's quote per ${u} to see whether it's worth pushing back.` + legend; return; }
+  const gap = q / est - 1;
+  let msg;
+  if (q > sim.p90) msg = `<b class="up">Push back.</b> The quote is ${signedPct(gap)} against the should-cost and above the top of the range. Open near ${money(est)} and ask the supplier which driver explains the difference.`;
+  else if (cls === "q-up") msg = `<b class="up">Push back.</b> The quote is ${signedPct(gap)} against the should-cost, outside your tolerance but inside the range, so expect the supplier to defend it. Open near ${money(est)}; ${money(sim.p90)} is the top of the range.`;
+  else if (cls === "q-ok") msg = `<b class="ok">In range.</b> The quote is ${signedPct(gap)} against the should-cost. Pushing back is unlikely to pay off unless one of the drivers looks wrong for this supplier.`;
+  else if (q >= sim.p10) msg = `<b class="low">Below should-cost.</b> The quote is ${signedPct(gap)} against the estimate. Check what it leaves out, such as tooling, testing or delivery, before accepting.`;
+  else msg = `<b class="low">Well below the range.</b> The quote is ${signedPct(gap)} against the estimate. Either the quote leaves out scope or this estimate is too high; a large buyer's pricing can sit below every public source.`;
+  $("#verdict").innerHTML = msg + legend;
+}
+
+// ---------- cloud comparison ----------
+function renderCompare() {
+  if (S.tplId !== "cloud" || !S.last) return;
+  const { res } = S.last, est = res.perUnit, vals = rateValues(S.rateState);
+  const opts = CLOUD.listSide(S.inputs, vals, S.termDisc);
+  const value = rate => rate * res.qty + (res.addons || 0);
+  const rows = opts.map(o => {
+    const d = o.eff / est - 1;
+    return `<tr><td>${esc(o.label)}${o.ondemand && S.termDisc ? `, less ${pct(vals.GPU_TERM)}` : ""}<br><span class="notes">${srcLinks([o.src])}${o.ondemand && S.termDisc ? `, ${srcLinks(["gpuperhour"])}` : ""}</span></td><td class="n">${money(o.eff)}</td><td class="n ${d > 0 ? "pos" : "neg"}">${signedPct(d)}</td><td class="n">${moneyBig(value(o.eff))}</td></tr>`;
+  }).join("");
+  $("#cmpTable").innerHTML = `<thead><tr><th>Option</th><th class="n">Per GPU-hour</th><th class="n">vs should-cost</th><th class="n">Contract value</th></tr></thead>
+    <tbody><tr class="should"><td>Should-cost: provider cost plus a fair margin</td><td class="n">${money(est)}</td><td class="n">0.0%</td><td class="n">${moneyBig(value(est))}</td></tr>${rows}</tbody>`;
+  $("#cmpNote").textContent = `Contract values cover ${res.qty.toLocaleString()} GPU-hours${res.addons ? " plus storage and egress at AWS list prices" : ""}. Capacity Blocks and 3-year reserved rates are already committed prices, so the term discount isn't applied to them. H100 rental rates rose through 2026, so these list prices drift.`;
+}
+
+// ---------- explanation ----------
+function showExplainPlaceholder(t) { $("#explainBody").innerHTML = `<p class="pending">${esc(t)}</p>`; }
+function explainPayload() {
+  const { res, sim, sen } = S.last;
+  const t = bucketTotals(res);
+  const defs = currentDefs();
+  const q = parseFloat($("#quote").value);
+  const rates = defs.filter(d => !d.listOnly && S.rateState[d.id]).slice(0, 18).map(d => {
+    const st = S.rateState[d.id];
+    return { label: d.label, value: d.fmt ? fmtRate(d, st.value) : st.value, unit: d.unit || "", tag: TAG_TEXT[st.edited ? "user" : d.tag], source: (d.src || []).map(id => SOURCES[id] && SOURCES[id].pub).filter(Boolean).join(", ") || "none" };
+  });
+  const payload = {
+    item: S.itemName, category: TEMPLATES[S.tplId].name, unit: unitName(),
+    estimate_per_unit: money(res.perUnit), range_80pct: [money(sim.p10), money(sim.p90)],
+    buckets: BUCKETS.filter(b => t[b] > 0).map(b => ({ bucket: bucketLabel(b), per_unit: money(t[b]), share: pct(t[b] / res.perUnit) })),
+    lines: res.lines.map(l => ({ driver: l.label, bucket: bucketLabel(l.b), per_unit: money(l.v) })),
+    top_drivers: sen.rows.slice(0, 5).map(r => ({ rate: r.label, tag: TAG_TEXT[r.tag], estimate_if_low: money(Math.min(r.atLow, r.atHigh)), estimate_if_high: money(Math.max(r.atLow, r.atHigh)) })),
+    assumed_inputs: Object.keys(S.assumed).map(k => ({ input: k, value: S.inputs[k], why: S.assumed[k] })),
+    rates
+  };
+  if (isFinite(q) && q > 0) payload.quote = { per_unit: money(q), gap_vs_should_cost: signedPct(q / res.perUnit - 1) };
+  if (S.tplId === "cloud") payload.published_list_rates = CLOUD.listSide(S.inputs, rateValues(S.rateState), S.termDisc).map(o => ({ option: o.label, per_gpu_hour: money(o.eff) }));
+  return payload;
+}
+async function explain() {
+  if (!S.last) return;
+  const seq = ++S.explainSeq;
+  showExplainPlaceholder("Claude is writing the explanation…");
+  try {
+    const text = await callClaude(explainPrompt(explainPayload()));
+    if (seq !== S.explainSeq) return;
+    const paras = text.replace(/\s*\u2014\s*/g, ", ").split(/\n+/).map(p => p.trim()).filter(Boolean);
+    $("#explainBody").innerHTML = paras.map(p => `<p>${esc(p.replace(/^#+\s*/, "").replace(/\*\*/g, ""))}</p>`).join("");
+  } catch (e) {
+    if (seq !== S.explainSeq) return;
+    showExplainPlaceholder(`Claude couldn't be reached: ${e.message}. There's no explanation, but the numbers above don't depend on it.`);
+  }
+}
+
+// ---------- find sources for AI placeholders ----------
+async function findSources() {
+  const btn = $("#findSources"); btn.disabled = true; btn.textContent = "Searching";
+  setStatus("Claude is searching the web for public rates…");
+  try {
+    const { json } = await askJSON(sourcesPrompt(), { webSearch: true });
+    let n = 0;
+    (json.lines || []).forEach(f => {
+      const l = S.otherLines[f.index]; const v = parseFloat(f.rate);
+      if (!l || !isFinite(v) || !f.source_url) return;
+      l.rate = v; l.rate_unit = String(f.rate_unit || l.rate_unit); l.tag = "web";
+      l.src = { title: String(f.source_title || f.source_url), url: String(f.source_url) };
+      if (f.note) l.why = String(f.note);
+      S.rateState[l.rid] = { value: v, edited: false, range: { low: v * 0.85, mid: v, high: v * 1.15 } };
+      n++;
+    });
+    setStatus(n ? `Found public numbers for ${n} of ${S.otherLines.length} lines. Check each source before relying on it.` : "No usable public numbers came back. The placeholders stay highlighted.", !n);
+    renderRates(); renderSources(); recompute();
+  } catch (e) {
+    setStatus(`The web search didn't work: ${e.message}. The placeholders stay as they were.` + keyHint(e), true);
+  } finally { btn.disabled = false; btn.textContent = "Find public sources for these rates"; }
+}
+
+// ---------- sources table ----------
+function renderSources() {
+  const box = $("#srcTable");
+  if (S.tplId === "other") {
+    const found = S.otherLines.filter(l => l.src);
+    $("#libSub").textContent = found.length ? "Sources Claude found by web search for this item. Open each one before trusting the number." : "This item has no template, so there's no curated library yet. Use Find public sources, or replace the placeholders with your own numbers.";
+    box.innerHTML = found.length ? `<thead><tr><th>Source</th><th>Used for</th></tr></thead><tbody>${found.map(l => `<tr><td><a href="${esc(l.src.url)}" target="_blank" rel="noopener">${esc(l.src.title)}</a></td><td>${esc(l.label)}</td></tr>`).join("")}</tbody>` : "";
+    return;
+  }
+  $("#libSub").textContent = `Public sources collected ${RETRIEVED}, with newer ones added ${UPDATED}. Each row shows when it was collected. Prices drift, so check the date before relying on a number.`;
+  const tpl = TEMPLATES[S.tplId], used = {};
+  tpl.rates.forEach(d => (d.src || []).forEach(id => (used[id] = used[id] || []).push(d.label)));
+  (tpl.benchmark.src || []).forEach(id => (used[id] = used[id] || []).push("Accuracy benchmark only"));
+  if (S.tplId === "cloud") CLOUD_LIST.forEach(o => (used[o.src] = used[o.src] || []).push("List rate: " + o.label));
+  const rows = Object.keys(used).filter(id => SOURCES[id]).map(id => {
+    const s = SOURCES[id];
+    return `<tr><td><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.pub)}</a>, ${esc(s.title)}</td><td>${esc(s.date)}</td><td>${esc(s.got || "Nov 2, 2026")}</td><td>${esc(s.says)}</td><td>${esc([...new Set(used[id])].join("; "))}</td></tr>`;
+  }).join("");
+  box.innerHTML = `<thead><tr><th>Source</th><th>Published</th><th>Collected</th><th>What it reports</th><th>Used for</th></tr></thead><tbody>${rows}</tbody>`;
+}
+
+// ---------- accuracy log ----------
+async function loadLog() {
+  try {
+    if (window.storage) { const r = await window.storage.get(LOG_KEY, false); if (r && r.value) S.log = JSON.parse(r.value); }
+    else { const v = localStorage.getItem(LOG_KEY); if (v) S.log = JSON.parse(v); }
+  } catch (e) { /* first run or storage unavailable */ }
+  renderLog();
+}
+async function saveLog() {
+  try {
+    if (window.storage) { await window.storage.set(LOG_KEY, JSON.stringify(S.log), false); return true; }
+    localStorage.setItem(LOG_KEY, JSON.stringify(S.log)); return true;
+  } catch (e) { return false; }
+}
+function logRows() { return [JULIUS_ROW].concat(S.log); }
+function renderKnownNote() {
+  const tpl = S.tplId && TEMPLATES[S.tplId];
+  if (tpl && tpl.benchmark && S.testId === S.tplId) {
+    const b = tpl.benchmark;
+    $("#knownNote").innerHTML = `${esc(b.kind)} for this test item: ${money(b.low)} to ${money(b.high)} per ${esc(tpl.unit)}. ${esc(b.label)}${b.src.length ? ` (${srcLinks(b.src)})` : ""}.`;
+  } else $("#knownNote").textContent = tpl ? "Not a test item. Enter a known price if you have one." : "";
+}
+function renderLog() {
+  const rows = logRows().map((e, i) => {
+    const mid = (e.low + e.high) / 2, err = e.estimate / mid - 1;
+    const inBand = e.estimate >= e.low && e.estimate <= e.high;
+    const covers = e.p10 != null ? (mid >= e.p10 && mid <= e.p90) : null;
+    return `<tr><td>${esc(e.date)}</td><td>${esc(e.item)}</td><td>${esc(e.method)}</td><td class="n">${money(e.estimate)}</td>
+      <td class="n">${e.p10 != null ? `${money(e.p10)} to ${money(e.p90)}` : "none"}</td><td class="n">${money(e.low)} to ${money(e.high)}</td>
+      <td class="n ${inBand ? "inband" : "outband"}">${signedPct(err)}</td>
+      <td>${covers === null ? "n/a" : covers ? `<span class="inband">Yes</span>` : `<span class="outband">No</span>`}</td><td>${esc(e.note || "")}</td></tr>`;
+  }).join("");
+  $("#logTable").innerHTML = `<thead><tr><th>Date</th><th>Item</th><th>Method</th><th class="n">Estimate</th><th class="n">80% range</th><th class="n">Known</th><th class="n">Error vs midpoint</th><th>Range covers midpoint?</th><th>Note</th></tr></thead><tbody>${rows}</tbody>`;
+  if (!$("#csvOut").classList.contains("hidden")) $("#csvOut").value = toCSV();
+}
+function toCSV() {
+  const head = ["date", "item", "method", "estimate", "p10", "p90", "known_low", "known_high", "pct_error_vs_mid", "note"];
+  const q = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  return [head.join(",")].concat(logRows().map(e => [e.date, e.item, e.method, e.estimate.toFixed(2), e.p10 != null ? e.p10.toFixed(2) : "", e.p90 != null ? e.p90.toFixed(2) : "", e.low, e.high, ((e.estimate / ((e.low + e.high) / 2) - 1) * 100).toFixed(1), e.note].map(q).join(","))).join("\n");
+}
+async function logIt() {
+  if (!S.last) { setStatus("Run an estimate before logging it.", true); return; }
+  const lo = parseFloat($("#knownLo").value), hi = parseFloat($("#knownHi").value || $("#knownLo").value);
+  if (!isFinite(lo) || !isFinite(hi)) { $("#knownNote").textContent = "Enter the known price (low and high, or just low) before logging."; return; }
+  const edited = Object.values(S.rateState).filter(s => s.edited).length;
+  const entry = {
+    date: new Date().toISOString().slice(0, 10), item: S.itemName.replace(/ \(template.*\)$/, ""),
+    method: `This tool, ${S.source === "ai" ? "Claude-read specs" : "template specs"}${edited ? `, ${edited} rate${edited > 1 ? "s" : ""} replaced` : ", sourced defaults"}`,
+    estimate: S.last.res.perUnit, p10: S.last.sim.p10, p90: S.last.sim.p90, low: Math.min(lo, hi), high: Math.max(lo, hi), unit: unitName(),
+    note: $("#logNote").value.trim()
+  };
+  S.log.push(entry); $("#logNote").value = "";
+  const ok = await saveLog(); renderLog();
+  $("#knownNote").textContent = ok ? "Logged and saved for your next visit." : "Logged for this session. Storage isn't available here, so copy the CSV to keep it.";
+}
+
+
+
+// ---------- evidence mix: how much of the estimate rests on each kind of evidence ----------
+const TAG_RANK = { estimate: 0, ai: 0, derived: 1, user: 3, web: 2, sourced: 2 };
+function renderEvidence(res) {
+  const defs = currentDefs(), byId = Object.fromEntries(defs.map(d => [d.id, d]));
+  const tot = { sourced: 0, derived: 0, estimate: 0, user: 0, ai: 0 };
+  res.lines.forEach(l => {
+    const tags = (l.rates || []).filter(id => S.rateState[id]).map(id => S.rateState[id].edited ? "user" : (byId[id] ? byId[id].tag : "estimate"));
+    let t = tags.length ? tags.reduce((a, b) => (TAG_RANK[b] < TAG_RANK[a] ? b : a)) : "derived";
+    if (t === "web") t = "sourced";
+    tot[t] += Math.max(0, l.v);
+  });
+  const sum = Object.values(tot).reduce((a, b) => a + b, 0) || 1;
+  const names = { sourced: "sourced", derived: "derived", estimate: "estimate", user: "your numbers", ai: "Claude's placeholders" };
+  const keys = Object.keys(tot).filter(k => tot[k] > 0);
+  $("#evid").innerHTML = `How much of this estimate rests on each kind of evidence (each line counted at its weakest rate):
+    <div class="ebar">${keys.map(k => `<span class="e-${k}" style="width:${tot[k] / sum * 100}%"></span>`).join("")}</div>
+    ${keys.map(k => `<span class="k"><i class="e-${k}"></i>${Math.round(tot[k] / sum * 100)}% ${names[k]}</span>`).join("")}`;
+}
+
+// ---------- held-out test bench ----------
+function benchRun(id) {
+  const t = TEMPLATES[id], inp = { ...t.test.inputs }, st = {};
+  for (const d of t.rates) { const b = baseRange(d, inp); st[d.id] = { value: b.mid, edited: false, range: b }; }
+  const vals = rateValues(st), res = t.compute(inp, vals), sim = simulate(t, inp, st, t.rates, undefined, 2000);
+  const bm = t.benchmark, mid = (bm.low + bm.high) / 2;
+  return { id, t, est: res.perUnit, p10: sim.p10, p90: sim.p90, low: bm.low, high: bm.high, err: res.perUnit / mid - 1,
+    inBand: res.perUnit >= bm.low && res.perUnit <= bm.high, covers: mid >= sim.p10 && mid <= sim.p90 };
+}
+function renderBench() {
+  const rows = TEST_IDS.map(benchRun);
+  S.benchRows = rows;
+  const body = rows.map(r => {
+    const mq = MIDQ[r.id];
+    const mqTxt = mq ? `${money(mq.est)} <span class="notes">(${signedPct(mq.est / ((r.low + r.high) / 2) - 1)})</span>` : "new";
+    return `<tr class="${r.t.test.heldOut ? "fresh" : ""}"><td>${esc(r.t.test.chip)}<br><span class="notes">${r.t.test.heldOut ? "fresh held-out item, added Dec 7" : "seen since Nov 2"}</span></td>
+      <td class="n">${mqTxt}</td><td class="n"><b>${money(r.est)}</b></td><td class="n">${money(r.p10)} to ${money(r.p90)}</td>
+      <td class="n">${money(r.low)} to ${money(r.high)}</td><td class="n ${Math.abs(r.err) <= 0.30 ? "inband" : "outband"}">${signedPct(r.err)}</td>
+      <td>${r.covers ? '<span class="inband">Yes</span>' : '<span class="outband">No</span>'}</td>
+      <td><button class="linkish" data-open="${r.id}">Open</button></td></tr>`;
+  }).join("");
+  $("#benchTable").innerHTML = `<thead><tr><th>Test item</th><th class="n">Nov 2 version</th><th class="n">Now</th><th class="n">80% range</th><th class="n">Known</th><th class="n">Error vs midpoint</th><th>Range covers midpoint?</th><th></th></tr></thead><tbody>${body}</tbody>`;
+  $("#benchTable").querySelectorAll("[data-open]").forEach(b => b.addEventListener("click", () => openTest(b.dataset.open)));
+}
+function openTest(id) {
+  S.testId = id; $("#desc").value = TEMPLATES[id].test.description;
+  document.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.id === id ? "true" : "false"));
+  loadTemplate(id, false); showTab("estimate");
+  setStatus("Loaded from the test bench with the template specs.");
+}
+async function logAll() {
+  const note = $("#benchNote").value.trim();
+  const rows = S.benchRows || TEST_IDS.map(benchRun);
+  const day = new Date().toISOString().slice(0, 10);
+  rows.forEach(r => S.log.push({ date: day, item: r.t.test.chip, method: "This tool, template specs, sourced defaults (test bench)", estimate: r.est, p10: r.p10, p90: r.p90, low: r.low, high: r.high, unit: r.t.unit, note }));
+  const ok = await saveLog(); renderLog(); $("#benchNote").value = "";
+  $("#benchNoteOut").textContent = ok ? `Logged ${rows.length} items and saved for your next visit.` : `Logged ${rows.length} items for this session. Storage isn't available here, so copy the CSV to keep it.`;
+}
+
+// ---------- tabs, banners, mode ----------
+function showTab(name) {
+  document.querySelectorAll(".tabs [role=tab]").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === name ? "true" : "false"));
+  document.querySelectorAll(".tabpanel").forEach(p => p.classList.toggle("hidden", p.id !== "tab-" + name));
+  if (name === "bench") renderBench();
+}
+function updateMode() {
+  const p = $("#modePill");
+  if (HOSTED) {
+    p.className = "pill " + (BACKEND_OK === false ? "demo" : "live");
+    p.textContent = BACKEND_OK === null ? "Connecting…" : BACKEND_OK ? "Live AI" : "Demo mode: server not configured";
+    return;
+  }
+  const live = !!apiKey();
+  p.className = "pill " + (live ? "live" : "demo");
+  p.textContent = live ? "Live AI: your key" : "Demo mode: no API key";
+}
+function renderBanners() {
+  const days = Math.floor((Date.now() - Date.parse(RETRIEVED_ISO + "T00:00:00Z")) / 86400000);
+  let html = "";
+  if (!S.dismissedIntro) html += `<div class="banner info" id="introBanner"><p><b>First time here?</b> ${LOCAL_FILE ? "This copy is open from your computer, so it runs in demo mode until you add an API key. Demo mode covers all five test items with the full math." : "This site runs live Claude, with nothing to set up. Pick a test item or describe your own purchase, then click Estimate it."}</p><span class="acts"><button class="quiet" id="tryDemo">Try the 26-layer board</button><button class="linkish" id="howRun">How to run and limits</button><button class="linkish" id="hideIntro">Dismiss</button></span></div>`;
+  if (days > 30) html += `<div class="banner warn"><p><b>Rates are ${days} days old.</b> Most were collected ${RETRIEVED} (newer ones ${UPDATED}). Prices drift, and H100 rental rates were rising through 2026, so check the cloud rates on the Sources tab before relying on them.</p></div>`;
+  $("#banners").innerHTML = html;
+  const t = $("#tryDemo"); if (t) t.addEventListener("click", () => openTest("pcb"));
+  const h = $("#howRun"); if (h) h.addEventListener("click", () => showTab("about"));
+  const x = $("#hideIntro"); if (x) x.addEventListener("click", () => { S.dismissedIntro = true; renderBanners(); });
+}
+
+// ---------- downloadable report ----------
+function reportHTML() {
+  const { res, sim, sen } = S.last;
+  const u = unitName(), tpl = TEMPLATES[S.tplId], t = bucketTotals(res);
+  const today = new Date().toISOString().slice(0, 10);
+  const tot = orderTotal(res, res.perUnit), tot90 = orderTotal(res, sim.p90);
+  const specFields = S.tplId === "other"
+    ? [{ key: "unit", label: "What one unit is" }, { key: "quantity", label: "Quantity" }]
+    : tpl.inputs;
+  const specRows = specFields.map(f => `<tr${S.assumed[f.key] ? ' class="assumed"' : ""}><td>${esc(f.label)}</td><td class="n">${esc(S.inputs[f.key])}${f.unit ? ` <span class="muted">${esc(f.unit)}</span>` : ""}</td><td>${S.assumed[f.key] ? esc((S.source === "ai" ? "Assumed by Claude. " : "Not in the description. ") + S.assumed[f.key]) : ""}</td></tr>`).join("");
+  let rateRows;
+  if (S.tplId === "other") {
+    rateRows = S.otherLines.map(l => { const st = S.rateState[l.rid]; const tag = st.edited ? "user" : l.tag;
+      return `<tr><td>${esc(l.label)}</td><td class="n">${l.kind === "percent" ? esc(st.value) + "%" : money(st.value)}</td><td>${esc(l.rate_unit)}</td><td>${TAG_TEXT[tag]}</td><td>${l.kind === "percent" ? "" : esc(l.qty) + " " + esc(l.qty_unit)}</td><td>${l.src ? `<a href="${esc(l.src.url)}">${esc(l.src.title)}</a>` : esc(l.why)}</td></tr>`; }).join("");
+  } else {
+    rateRows = tpl.rates.filter(d => !(d.id === "PCB_ASIA" && S.inputs.region !== "Asia")).map(d => {
+      const st = S.rateState[d.id], r = st.range || d, tag = st.edited ? "user" : d.tag;
+      return `<tr><td>${esc(d.label)}</td><td class="n">${fmtRate(d, st.value)}</td><td>${esc(d.unit)}</td><td>${TAG_TEXT[tag]}</td><td class="n">${r.low === r.high ? "fixed" : `${fmtRate(d, r.low)} to ${fmtRate(d, r.high)}`}</td><td>${(d.src || []).filter(id => SOURCES[id]).map(id => `<a href="${esc(SOURCES[id].url)}">${esc(SOURCES[id].pub)}</a>`).join(", ") || "No public source"}${d.note ? `<div class="muted">${esc(d.note)}</div>` : ""}</td></tr>`;
+    }).join("");
+  }
+  const bucketRows = BUCKETS.filter(b => t[b] > res.perUnit * 0.0005).map(b => `<tr><td><span class="dot" style="background:var(--b-${b})"></span>${esc(bucketLabel(b))}</td><td class="n">${money(t[b])}</td><td class="n">${pct(t[b] / res.perUnit, 1)}</td></tr>`).join("");
+  const bar = BUCKETS.filter(b => t[b] > res.perUnit * 0.0005).map(b => `<span style="width:${t[b] / res.perUnit * 100}%;background:var(--b-${b})"></span>`).join("");
+  const lineRows = res.lines.map(l => `<tr><td><span class="dot" style="background:var(--b-${l.b})"></span>${esc(l.label)}</td><td>${esc(bucketLabel(l.b))}</td><td class="n">${money(l.v)}</td><td class="n">${pct(l.v / res.perUnit, 1)}</td></tr>`).join("");
+  const sensRows = sen.rows.map(r => `<tr><td>${esc(r.label)}</td><td>${TAG_TEXT[r.tag]}</td><td class="n">${money(Math.min(r.atLow, r.atHigh))}</td><td class="n">${money(Math.max(r.atLow, r.atHigh))}</td></tr>`).join("");
+  const q = parseFloat($("#quote").value);
+  const verdictEl = $("#verdict").cloneNode(true); verdictEl.querySelectorAll(".target").forEach(n => n.remove());
+  const quoteSec = isFinite(q) && q > 0
+    ? `<p>Supplier quote: <b>${money(q)}</b> per ${esc(u)}, ${signedPct(q / res.perUnit - 1)} against the should-cost, with a push-back tolerance of ±${Math.round(S.tol * 100)}%.</p><p>${esc(verdictEl.textContent.trim())}</p>`
+    : `<p class="muted">No supplier quote was entered.</p>`;
+  const explainParas = [...$("#explainBody").querySelectorAll("p")].map(p => p.textContent.trim()).filter(Boolean);
+  const explainSec = explainParas.length && !$("#explainBody .pending") ? explainParas.map(p => `<p>${esc(p)}</p>`).join("") + `<p class="muted">Written by Claude from the numbers in this report, without seeing any known price.</p>` : `<p class="muted">No explanation was generated for this estimate.</p>`;
+  const cmpSec = S.tplId === "cloud" ? `<h2>Provider cost plus margin, beside published list rates</h2><table>${$("#cmpTable").innerHTML.replace(/<br>/g, " ")}</table><p class="muted">${esc($("#cmpNote").textContent)}</p>` : "";
+  const bm = tpl.benchmark && S.testId === S.tplId ? `<p>This is a held-out test item. ${esc(tpl.benchmark.kind)}: ${money(tpl.benchmark.low)} to ${money(tpl.benchmark.high)} per ${esc(u)}. Error against the midpoint: ${signedPct(res.perUnit / ((tpl.benchmark.low + tpl.benchmark.high) / 2) - 1)}. No rate was chosen by looking at this number.</p>` : "";
+  const srcRows = $("#srcTable").innerHTML;
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Should-cost report: ${esc(S.itemName)}</title>
+<style>
+:root { --ink:#1C232B; --muted:#5B6770; --rule:#DCE1DD; --b-materials:#3E5C8A; --b-labor:#5E8C6A; --b-processing:#7D6BA0; --b-overhead:#A38B5B; --b-waste:#C4A13A; --b-yield:#A94F4F; --b-margin:#8792A0; }
+body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; color: var(--ink); max-width: 900px; margin: 32px auto; padding: 0 24px; font-size: 14px; line-height: 1.5; background: #fff; }
+h1 { font-size: 24px; margin: 0 0 4px; } h2 { font-size: 16px; margin: 28px 0 8px; padding-top: 10px; border-top: 1px solid var(--rule); }
+.muted { color: var(--muted); font-size: 12.5px; } .big { font-size: 34px; font-weight: 700; letter-spacing: -0.02em; margin: 10px 0 0; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; } th, td { text-align: left; border-bottom: 1px solid var(--rule); padding: 5px 10px 5px 0; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; } .n, td.n, th.n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+tr.assumed td { background: #FBEDA2; } tfoot td { font-weight: 700; border-bottom: none; }
+.bar { display: flex; height: 18px; border-radius: 3px; overflow: hidden; margin: 12px 0 6px; } .bar span { display: block; height: 100%; }
+.dot, .bdot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+.pos { color: #B3261E; } .neg { color: #2D6A4F; } tr.should td { font-weight: 700; } .notes { color: var(--muted); font-size: 12px; }
+a { color: #1F4FB4; }
+.lim { border: 1px solid var(--rule); background: #F7F8F6; border-radius: 4px; padding: 8px 12px; margin: 12px 0 4px; font-size: 12.5px; color: var(--muted); } .lim p { margin: 0 0 5px; } .lim p:last-child { margin: 0; } .lim b { color: var(--ink); }
+@media print { body { margin: 0; max-width: none; } h2 { break-after: avoid; } tr { break-inside: avoid; } a { color: inherit; text-decoration: none; } }
+</style></head><body>
+<p class="muted">Should-cost report, ${today}</p>
+<h1>${esc(S.itemName)}</h1>
+<p class="muted">Category: ${esc(tpl.name)}. ${S.tplId === "other" ? "No template fits this item, so Claude drafted the cost lines. Rates are Claude's placeholders unless marked Your number or Web source." : `Specs ${S.source === "ai" ? "read from the description by Claude" : "taken from the template"}. Rates from public sources collected ${esc(RETRIEVED)}.`}</p>
+<div class="lim">
+<p><b>Run mode:</b> ${S.source === "ai" ? (apiKey() ? "Live AI. Claude read the specs from the description, using the reader's own API key." : "Live AI. Claude read the specs from the description through the site's server.") : "Demo mode. Specs came from the built-in template, with no Claude call."}</p>
+<p><b>Rates:</b> most collected ${esc(RETRIEVED)}, newer ones ${esc(UPDATED)}. This report was made ${Math.max(0, Math.floor((Date.now() - Date.parse(RETRIEVED_ISO + "T00:00:00Z")) / 86400000))} days after the first collection date. Prices drift; H100 rental rates were rising through 2026.</p>
+<p><b>Limitations:</b> a transparent first draft from public data, not a quote. Public prices skew toward small buyers, so a large buyer usually pays less. The range reflects disagreement between sources, not a bias they all share. Claude can misread units or assume values, so every assumed value is highlighted. Replace rates with real supplier numbers before relying on the result.</p>
+</div>
+<p class="big">${money(res.perUnit)} <span class="muted" style="font-size:15px;font-weight:400">should-cost per ${esc(u)}</span></p>
+<p>80% of 2,000 simulated draws land between <b>${money(sim.p10)}</b> and <b>${money(sim.p90)}</b> per ${esc(u)}. Whole order: <b>${moneyBig(tot)}</b>${res.addons ? `, including ${moneyBig(res.addons)} of storage and egress` : ""}. A budget of ${moneyBig(tot90)} covers 9 in 10 simulated outcomes.</p>
+${bm}
+<div class="bar">${bar}</div>
+<table><thead><tr><th>Bucket</th><th class="n">Per ${esc(u)}</th><th class="n">Share</th></tr></thead><tbody>${bucketRows}</tbody></table>
+<h2>Quote check</h2>${quoteSec}
+${cmpSec}
+<h2>Specs</h2><p class="muted">Highlighted rows are assumptions to verify.</p>
+<table><thead><tr><th>Spec</th><th class="n">Value</th><th>Note</th></tr></thead><tbody>${specRows}</tbody></table>
+<h2>Cost build-up</h2>
+<table><thead><tr><th>Driver</th><th>Bucket</th><th class="n">Per ${esc(u)}</th><th class="n">Share</th></tr></thead><tbody>${lineRows}</tbody><tfoot><tr><td colspan="2">Should-cost</td><td class="n">${money(res.perUnit)}</td><td class="n">100%</td></tr></tfoot></table>
+${(res.notes || []).map(n => `<p class="muted">${esc(n)}</p>`).join("")}
+<h2>What moves the estimate most</h2><p class="muted">Estimate when each rate is set to the low and high end of its range, everything else held fixed.</p>
+<table><thead><tr><th>Rate</th><th>Basis</th><th class="n">At low end</th><th class="n">At high end</th></tr></thead><tbody>${sensRows}</tbody></table>
+<h2>What this means for the negotiation</h2>${explainSec}
+<h2>Rates used</h2><p class="muted">${S.tplId === "other" ? "Every rate is Claude's placeholder unless marked Your number or Web source. Placeholders are not evidence." : "Defaults are the midpoint of each published range. \u201CYour number\u201D marks a rate you replaced."}</p>
+<table><thead><tr><th>Rate</th><th class="n">Value</th><th>Unit</th><th>Basis</th><th class="n">${S.tplId === "other" ? "" : "Range"}</th><th>Source</th></tr></thead><tbody>${rateRows}</tbody></table>
+${srcRows ? `<h2>Sources</h2><table>${srcRows}</table>` : ""}
+<h2>Accuracy log</h2><table>${$("#logTable").innerHTML}</table>
+<h2>Method</h2>
+<p class="muted">${S.tplId === "other" ? "Claude drafted the cost lines because no template fits this item, and wrote the negotiation explanation. All arithmetic ran in plain code. The range comes from 2,000 draws with a fixed random seed: placeholder rates vary 30% either way, web-sourced rates 15% and your own numbers 5%. This is a structure to fill in, not a number to negotiate with." : "Claude turned the description into a fixed template and wrote the negotiation explanation. All arithmetic ran in plain code. The range comes from 2,000 draws with a fixed random seed, each rate sampled from its published low, midpoint and high. This is a transparent first draft built from public data, not a supplier quote."}</p>
+</body></html>`;
+}
+function reportFileName() {
+  const slug = S.itemName.toLowerCase().replace(/\(.*?\)/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "item";
+  return `should-cost-report-${slug}-${new Date().toISOString().slice(0, 10)}.html`;
+}
+function downloadReport() {
+  if (!S.last) { $("#reportStatus").textContent = "Run an estimate first."; return; }
+  try {
+    const blob = new Blob([reportHTML()], { type: "text/html" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a"); a.href = url; a.download = reportFileName();
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    $("#reportStatus").textContent = "Report downloaded. Open it in any browser, or print it to PDF.";
+  } catch (e) {
+    $("#reportStatus").textContent = "This window blocked the download. Use Print or save as PDF instead.";
+  }
+}
+function printReport() {
+  if (!S.last) { $("#reportStatus").textContent = "Run an estimate first."; return; }
+  const old = document.getElementById("printFrame"); if (old) old.remove();
+  const f = document.createElement("iframe");
+  f.id = "printFrame"; f.setAttribute("aria-hidden", "true");
+  f.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;";
+  document.body.appendChild(f);
+  const d = f.contentDocument; d.open(); d.write(reportHTML()); d.close();
+  setTimeout(() => { try { f.contentWindow.focus(); f.contentWindow.print(); $("#reportStatus").textContent = "In the print dialog, choose Save as PDF as the destination."; } catch (e) { $("#reportStatus").textContent = "Printing was blocked here. Use Download report instead."; } }, 250);
+}
+
+// ---------- wiring ----------
+function initChips() {
+  const box = $("#examples");
+  TEST_IDS.forEach(id => {
+    const t = TEMPLATES[id].test;
+    const b = document.createElement("button"); b.className = "chip"; b.type = "button"; b.textContent = t.chip; b.setAttribute("aria-pressed", "false"); b.dataset.id = id;
+    b.addEventListener("click", () => {
+      $("#desc").value = t.description; S.testId = id;
+      box.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", c === b ? "true" : "false"));
+      $("#tplPick").value = id; setStatus("");
+    });
+    box.appendChild(b);
+  });
+}
+async function runEstimate() {
+  const desc = $("#desc").value.trim();
+  if (!desc) { setStatus("Describe what you're buying first, or pick a test item.", true); return; }
+  if (HOSTED && BACKEND_OK === null) await checkBackend();
+  if ((LOCAL_FILE && !apiKey()) || (HOSTED && BACKEND_OK === false)) {
+    if (S.testId) {
+      loadTemplate(S.testId, false);
+      setStatus("Demo mode: no API key, so the specs come from the built-in template. All the math still runs. Add a key for Claude's explanation and custom items.");
+    } else {
+      setStatus("Demo mode covers the five test items above. For anything else, add an API key under \"Use your own Anthropic API key\".", true);
+      $("#keyBox").open = true;
+    }
+    updateMode(); return;
+  }
+  setBusy(true); setStatus("Claude is reading the description…");
+  try {
+    const { json } = await askJSON(draftPrompt(desc));
+    S.lastAI = json; $("#rawOut").textContent = JSON.stringify(json, null, 2);
+    applyDraft(json, desc);
+    afterLoad();
+    setStatus("Calculated. Claude is writing the explanation…");
+    await explain();
+    setStatus(Object.keys(S.assumed).length || S.tplId === "other" ? "Done. Check the highlighted assumptions." : "Done.");
+  } catch (e) {
+    console.error(e);
+    const hint = keyHint(e);
+    const lead = e.code === "BADJSON" ? `${e.message}.` : e.code === "NOKEY" || /HTTP|reach|network|fetch/i.test(e.message) ? `Claude couldn't be reached: ${e.message}.` : `Something went wrong with Claude's reply: ${e.message}.`;
+    if (S.testId) {
+      loadTemplate(S.testId, true);
+      setStatus(lead + " Loaded the test item's template specs instead, so the math still works." + hint, true);
+    } else {
+      clearResult();
+      setStatus(lead + (hint || (e.code === "BADJSON" ? " Try Estimate it again, or reword the description." : ` Open "Start from a template without Claude" to keep going.`)), true);
+      if (!hint) $("#manual").open = true;
+    }
+  } finally { setBusy(false); }
+}
+
+function wire() {
+  $("#run").addEventListener("click", runEstimate);
+  $("#desc").addEventListener("input", () => {
+    if (S.testId && $("#desc").value.trim() !== TEMPLATES[S.testId].test.description) {
+      S.testId = null; document.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", "false"));
+    }
+  });
+  $("#desc").addEventListener("keydown", e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) runEstimate(); });
+  $("#loadTpl").addEventListener("click", () => loadTemplate($("#tplPick").value, false));
+  $("#resetRates").addEventListener("click", () => { initRates(); renderRates(); recompute(); });
+  $("#findSources").addEventListener("click", findSources);
+  $("#refreshExplain").addEventListener("click", explain);
+  $("#quote").addEventListener("input", renderQuote);
+  $("#tol").addEventListener("input", () => { S.tol = +$("#tol").value / 100; $("#tolOut").textContent = "±" + $("#tol").value + "%"; renderQuote(); });
+  $("#termDisc").addEventListener("change", () => { S.termDisc = $("#termDisc").checked; renderCompare(); });
+  $("#logIt").addEventListener("click", logIt);
+  $("#dlReport").addEventListener("click", downloadReport);
+  document.querySelectorAll(".tabs [role=tab]").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
+  $("#logAll").addEventListener("click", logAll);
+  $("#printReport").addEventListener("click", printReport);
+  $("#showCsv").addEventListener("click", () => { const t = $("#csvOut"); t.classList.toggle("hidden"); if (!t.classList.contains("hidden")) { t.value = toCSV(); t.select(); } $("#showCsv").textContent = t.classList.contains("hidden") ? "Show as CSV" : "Hide CSV"; });
+  $("#clearLog").addEventListener("click", async () => { S.log = []; await saveLog(); renderLog(); });
+  // Re-render rates when the PCB region changes (shows or hides the Asia multiplier).
+  document.addEventListener("change", e => { if (e.target && e.target.id === "in-region") renderRates(); });
+}
+
+window.addEventListener("resize", () => { clearTimeout(window.__rs); window.__rs = setTimeout(renderQuote, 150); });
+initChips(); wire(); loadLog();
+if (LOCAL_FILE) {
+  $("#keyBox").open = true;
+  setStatus("Demo mode: pick a test item and click Estimate it, or add an API key below to use Claude.");
+}
+$("#apiKey").addEventListener("input", () => { const ks = $("#keyStatus"); ks.textContent = apiKey() ? "Key entered. It's used on your next estimate." : ""; ks.className = "sub"; updateMode(); });
+if (HOSTED) { $("#keyBox").classList.add("hidden"); checkBackend(); }
+updateMode(); renderBanners();
+// ==UI END==
+</script>
+</body>
+</html>
